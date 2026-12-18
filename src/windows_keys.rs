@@ -1,0 +1,382 @@
+//! Windows shortcut worker. Install a hook only for known desktop apps.
+// Check the foreground HWND again on every event, including during Alt-Tab.
+use input_router::{Action, Event, KeyCode, Modifier, Output, Router};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    mem::size_of,
+    ptr::null_mut,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    System::{Diagnostics::ToolHelp::*, LibraryLoader::GetModuleHandleW},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+const WORK: &[&str] = &[
+    "input-router.exe",
+    "notepad.exe",
+    "code.exe",
+    "cursor.exe",
+    "t3 code.exe",
+    "t3 code (nightly).exe",
+    "t3code.exe",
+    "chatgpt.exe",
+    "codex.exe",
+    "claude.exe",
+    "windowsterminal.exe",
+    "slack.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "winword.exe",
+    "outlook.exe",
+    "explorer.exe",
+    "obsidian.exe",
+    "raycast.exe",
+];
+fn games() -> HashSet<String> {
+    let mut names = HashSet::new();
+    if let Ok(root) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey("System\\GameConfigStore\\Children")
+    {
+        for key in root.enum_keys().flatten() {
+            if let Ok(child) = root.open_subkey(key)
+                && let Ok(path) = child.get_value::<String, _>("MatchedExeFullPath")
+                && let Some(name) = std::path::Path::new(&path).file_name()
+            {
+                names.insert(name.to_string_lossy().to_lowercase());
+            }
+        }
+    }
+    names
+}
+
+fn allowed(games: &HashSet<String>) -> isize {
+    // SAFETY: the snapshot is owned here and closed on every successful open.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+        let mut p = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut valid = Process32FirstW(snapshot, &mut p);
+        let mut result = 0;
+        while valid != 0 {
+            let end = p
+                .szExeFile
+                .iter()
+                .position(|v| *v == 0)
+                .unwrap_or(p.szExeFile.len());
+            let name = String::from_utf16_lossy(&p.szExeFile[..end]).to_ascii_lowercase();
+            if games.contains(&name) {
+                result = 0;
+                break;
+            }
+            if p.th32ProcessID == pid && WORK.contains(&name.as_str()) {
+                result = hwnd as isize
+            }
+            valid = Process32NextW(snapshot, &mut p);
+        }
+        CloseHandle(snapshot);
+        result
+    }
+}
+fn key(vk: u16, up: bool) -> INPUT {
+    let ext = matches!(
+        vk,
+        VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_DELETE
+    );
+    let flags = if ext { KEYEVENTF_EXTENDEDKEY } else { 0 } | if up { KEYEVENTF_KEYUP } else { 0 };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    }
+}
+fn send(inputs: &[INPUT]) -> bool {
+    // SAFETY: SendInput reads exactly this many initialized INPUT records.
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        ) == inputs.len() as u32
+    }
+}
+fn held(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) < 0 }
+}
+fn chord(k: u16, mods: &[u16]) {
+    let missing = mods
+        .iter()
+        .filter(|m| !held(**m))
+        .copied()
+        .collect::<Vec<_>>();
+    let mut seq = missing.iter().map(|m| key(*m, false)).collect::<Vec<_>>();
+    seq.extend([key(k, false), key(k, true)]);
+    seq.extend(missing.iter().rev().map(|m| key(*m, true)));
+    send(&seq);
+}
+fn perform(a: Action) {
+    match a {
+        Action::Stroke { key, modifier, .. } => {
+            use KeyCode::*;
+            let vk = match key {
+                Left => VK_LEFT,
+                Right => VK_RIGHT,
+                Up => VK_UP,
+                Down => VK_DOWN,
+                Home => VK_HOME,
+                End => VK_END,
+                PageUp => VK_PRIOR,
+                PageDown => VK_NEXT,
+                Delete => VK_DELETE,
+                Backspace => VK_BACK,
+                Escape => VK_ESCAPE,
+                Enter => VK_RETURN,
+            };
+            chord(
+                vk,
+                if modifier == Some(Modifier::Ctrl) {
+                    &[VK_CONTROL]
+                } else {
+                    &[]
+                },
+            );
+        }
+        Action::ToggleCaps => chord(VK_CAPITAL, &[]),
+        Action::PastePlain => chord(VK_V, &[VK_CONTROL, VK_SHIFT]),
+        Action::Desktop(_) | Action::NextDesktop | Action::PreviousDesktop => {
+            std::thread::spawn(move || {
+                let (Ok(n), Ok(current)) = (
+                    winvd::get_desktop_count(),
+                    winvd::get_current_desktop().and_then(|d| d.get_index()),
+                ) else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let index = match a {
+                    Action::Desktop(d) => d as u32 - 1,
+                    Action::NextDesktop => (current + 1) % n,
+                    _ => (current + n - 1) % n,
+                };
+                if index < n {
+                    let _ = winvd::switch_desktop(index);
+                }
+            });
+        }
+        Action::Arrange => {}
+    }
+}
+struct Hook {
+    hwnd: isize,
+    router: Router,
+    down: HashSet<u32>,
+    clock: Instant,
+    spaces: bool,
+    quick: bool,
+    voice: bool,
+    space_held: bool,
+}
+thread_local! {static HOOK:RefCell<Option<Hook>>=const{RefCell::new(None)};}
+fn position(scan: u32) -> Option<char> {
+    match scan {
+        0x01 => Some('\x1b'),
+        2..=10 => Some((b'1' + scan as u8 - 2) as char),
+        0x0e => Some('\x08'),
+        0x0f => Some('\t'),
+        0x29 => Some('`'),
+        0x39 => Some(' '),
+        0x10..=0x19 => Some(b"qwertyuiop"[scan as usize - 0x10] as char),
+        0x1e..=0x28 => Some(b"asdfghjkl;'"[scan as usize - 0x1e] as char),
+        0x2c..=0x34 => Some(b"zxcvbnm,."[scan as usize - 0x2c] as char),
+        _ => None,
+    }
+}
+impl Hook {
+    fn event(&mut self, e: &KBDLLHOOKSTRUCT) -> bool {
+        if self.hwnd != unsafe { GetForegroundWindow() } as isize {
+            return false;
+        }
+        let up = e.flags & LLKHF_UP != 0;
+        let vk = e.vkCode as u16;
+        if vk == VK_SPACE && self.space_held {
+            self.space_held = !up;
+            return true;
+        }
+        let win = held(VK_LWIN) || held(VK_RWIN);
+        let ctrl = held(VK_CONTROL);
+        if vk == VK_SPACE
+            && !up
+            && !held(VK_SHIFT)
+            && !held(VK_MENU)
+            && ((self.quick && win && !ctrl) || (self.voice && ctrl && !win))
+        {
+            self.space_held = true;
+            println!("{}", if win { "capture" } else { "voice" });
+            return true;
+        }
+        let ev = if vk == VK_CAPITAL {
+            if up { Event::HyperUp } else { Event::HyperDown }
+        } else {
+            let Some(c) = position(e.scanCode) else {
+                return false;
+            };
+            if (ctrl || win || held(VK_MENU)) && !self.down.contains(&e.scanCode) {
+                return false;
+            }
+            if !self.spaces && (c.is_ascii_digit() || matches!(c, '\t' | '`')) {
+                return false;
+            }
+            if up {
+                self.down.remove(&e.scanCode);
+                Event::Up(c)
+            } else if !self.down.insert(e.scanCode) {
+                Event::Repeat(c, held(VK_SHIFT))
+            } else {
+                Event::Down(c, held(VK_SHIFT))
+            }
+        };
+        match self.router.route(ev, self.clock.elapsed()) {
+            Output::Pass => false,
+            Output::Invoke(a) | Output::Press(a) | Output::Repeat(a) => {
+                perform(a);
+                true
+            }
+            _ => true,
+        }
+    }
+}
+unsafe extern "system" fn callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        // SAFETY: WH_KEYBOARD_LL supplies a KBDLLHOOKSTRUCT for HC_ACTION.
+        let e = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
+        if e.flags & LLKHF_INJECTED == 0
+            && HOOK.with(|h| h.borrow_mut().as_mut().is_some_and(|h| h.event(e)))
+        {
+            return 1;
+        }
+    }
+    unsafe { CallNextHookEx(null_mut(), code, w, l) }
+}
+pub fn run() {
+    static STOP: AtomicBool = AtomicBool::new(false);
+    std::thread::spawn(|| {
+        let _ = std::io::stdin().read_line(&mut String::new());
+        STOP.store(true, Ordering::Release);
+    });
+    let args = std::env::args().collect::<HashSet<_>>();
+    let games = games();
+    let mut current = 0;
+    let mut hook: HHOOK = null_mut();
+    let mut last = None;
+    println!("ready");
+    while !STOP.load(Ordering::Acquire) {
+        if last.is_none_or(|t: Instant| t.elapsed() > Duration::from_millis(200)) {
+            last = Some(Instant::now());
+            let hwnd = allowed(&games);
+            if current != hwnd {
+                if !hook.is_null() {
+                    unsafe { UnhookWindowsHookEx(hook) };
+                    hook = null_mut();
+                }
+                current = hwnd;
+                HOOK.with(|h| *h.borrow_mut() = None);
+                if hwnd != 0 {
+                    HOOK.with(|h| {
+                        *h.borrow_mut() = Some(Hook {
+                            hwnd,
+                            router: Router::default(),
+                            down: HashSet::new(),
+                            clock: Instant::now(),
+                            spaces: args.contains("--spaces"),
+                            quick: args.contains("--quick"),
+                            voice: args.contains("--voice"),
+                            space_held: false,
+                        })
+                    });
+                    hook = unsafe {
+                        SetWindowsHookExW(
+                            WH_KEYBOARD_LL,
+                            Some(callback),
+                            GetModuleHandleW(null_mut()),
+                            0,
+                        )
+                    };
+                    if hook.is_null() {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut msg = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !hook.is_null() {
+        unsafe { UnhookWindowsHookEx(hook) };
+    }
+}
+
+// Only insert into a native non-password edit control which still has focus.
+// Other surfaces (including browser-based editors) get a reviewable draft.
+#[cfg(feature = "speech")]
+pub fn target() -> isize {
+    unsafe {
+        let mut gui = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if GetGUIThreadInfo(0, &mut gui) == 0 || gui.hwndFocus.is_null() {
+            return 0;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(gui.hwndFocus, class.as_mut_ptr(), 64);
+        if n <= 0
+            || !String::from_utf16_lossy(&class[..n as usize]).eq_ignore_ascii_case("edit")
+            || GetWindowLongW(gui.hwndFocus, GWL_STYLE) & 0x20 != 0
+        {
+            return 0;
+        }
+        gui.hwndFocus as isize
+    }
+}
+#[cfg(feature = "speech")]
+pub fn insert(original: isize, text: &str) -> bool {
+    if original == 0 || target() != original || allowed(&games()) == 0 {
+        return false;
+    }
+    let utf16 = text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    // EM_REPLACESEL is synchronous. Keep the buffer live for the call.
+    unsafe {
+        SendMessageTimeoutW(
+            original as HWND,
+            0x00c2,
+            1,
+            utf16.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            300,
+            null_mut(),
+        ) != 0
+    }
+}

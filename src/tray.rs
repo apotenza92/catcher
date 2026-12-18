@@ -15,18 +15,50 @@ pub fn run(spec: AppSpec<super::State>) {
 
     let app = App::new(spec);
     let handle = app.handle();
+    let initial = handle.clone();
+    let app = app
+        .init(move || {
+            let state = super::State {
+                handle: Some(initial),
+                ..Default::default()
+            };
+            #[cfg(feature = "speech")]
+            let state = {
+                let mut state = state;
+                state.prepare();
+                state
+            };
+            state
+        })
+        .on_quit(|state, _| {
+            state.shutdown();
+            #[cfg(feature = "speech")]
+            if let Some(thread) = state.speech.recording.take() {
+                let _ = thread.join();
+            }
+        });
     let menu = TraySpec::new(ID, "Input Router", icon())
         .tooltip("Input Router")
         .menu_on_primary_click(cfg!(target_os = "macos"))
         .menu(vec![
-            TrayItem::action("open", "Open Input Router"),
+            TrayItem::action("capture", "Quick Capture"),
+            TrayItem::action("open", "Keyboard Settings"),
+            TrayItem::action("pause", "Stop All Shortcuts"),
             TrayItem::Separator,
             TrayItem::action("quit", "Quit Input Router"),
         ]);
 
     let tray = Tray::new(menu, move |event| match event {
-        TrayEvent::Activate { .. } => handle.open(),
-        TrayEvent::Menu(id) if id == "open" => handle.open(),
+        TrayEvent::Activate { .. } => handle.update(|s, tx| s.show_capture(tx)),
+        TrayEvent::Menu(id) if id == "capture" => handle.update(|s, tx| s.show_capture(tx)),
+        TrayEvent::Menu(id) if id == "pause" => handle.update(|s, _| s.shutdown()),
+        TrayEvent::Menu(id) if id == "open" => {
+            handle.update(|s, _| {
+                s.page = super::Page::Keyboard;
+                s.keys.refresh()
+            });
+            handle.open();
+        }
         TrayEvent::Menu(id) if id == "quit" => handle.quit(),
         _ => {}
     });
@@ -36,18 +68,12 @@ pub fn run(spec: AppSpec<super::State>) {
             #[cfg(target_os = "macos")]
             let app = {
                 // Accessory apps have no default Finder reopen behaviour.
-                let reopen = app.handle();
-                app.accessory()
-                    .init(move || super::State {
-                        handle: Some(reopen),
-                        ..Default::default()
-                    })
-                    .on_reopen(|state, _, _| {
-                        if let Some(handle) = &state.handle {
-                            handle.open();
-                        }
-                        true
-                    })
+                app.accessory().on_reopen(|state, _, _| {
+                    if let Some(handle) = &state.handle {
+                        handle.open();
+                    }
+                    true
+                })
             };
             app.windowless().release_gpu_when_closed().run();
         }

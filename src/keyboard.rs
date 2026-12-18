@@ -1,0 +1,180 @@
+//! Session-scoped keyboard worker. Closing stdin removes hooks on normal exit
+//! and if the UI dies. Only status messages cross the process boundary.
+use crate::State;
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+};
+
+#[derive(Default)]
+pub struct Keyboard {
+    worker: Option<Child>,
+    #[cfg(windows)]
+    pub quick: bool,
+    #[cfg(windows)]
+    pub voice: bool,
+    pub apps: bool,
+    pub spaces: bool,
+    pub raise_only: bool,
+    pub capture: Option<rune::ShortcutId>,
+    pub dictation: Option<rune::ShortcutId>,
+    pub notice: String,
+}
+impl Keyboard {
+    pub fn active(&self) -> bool {
+        self.worker.is_some()
+    }
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.worker.take() {
+            drop(child.stdin.take());
+            let _ = child.wait();
+        }
+    }
+    pub fn start(&mut self, _handle: Option<rune::AppHandle<State>>) -> Result<(), String> {
+        self.stop();
+        let exe = executable()?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("--keyboard")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if self.spaces {
+            cmd.arg("--spaces");
+        }
+        if self.apps {
+            cmd.arg("--apps");
+        }
+        if self.raise_only {
+            cmd.arg("--raise-only");
+        }
+        #[cfg(windows)]
+        {
+            if self.quick {
+                cmd.arg("--quick");
+            }
+            if self.voice {
+                cmd.arg("--voice");
+            }
+        }
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let _ = reader.read_line(&mut line);
+        if line.trim() != "ready" {
+            drop(child.stdin.take());
+            let _ = child.wait();
+            return Err(if line.trim().is_empty() {
+                "Keyboard worker failed to start.".into()
+            } else {
+                line.trim().into()
+            });
+        }
+        #[cfg(windows)]
+        if let Some(h) = _handle {
+            let id = child.id();
+            std::thread::spawn(move || {
+                for message in reader.lines().map_while(Result::ok) {
+                    h.update(move |s, tx| {
+                        if s.keys.worker.as_ref().map(Child::id) != Some(id) {
+                            return;
+                        }
+                        match message.as_str() {
+                            "capture" => s.show_capture(tx),
+                            "voice" => s.dictate_global(),
+                            _ => {}
+                        }
+                    });
+                }
+            });
+        }
+        self.worker = Some(child);
+        Ok(())
+    }
+    pub fn refresh(&mut self) {
+        if self
+            .worker
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))))
+        {
+            self.worker = None;
+            self.notice = "Keyboard stopped. Check for another remapper before restarting.".into();
+        }
+    }
+}
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl State {
+    pub fn pause(&mut self) {
+        self.keys.stop();
+        if let Some(handle) = &self.handle {
+            for id in [&mut self.keys.capture, &mut self.keys.dictation] {
+                if let Some(key) = *id
+                    && handle.unregister_shortcut(key).is_ok()
+                {
+                    *id = None;
+                }
+            }
+        }
+        self.keys.notice = if self.keys.capture.is_some() || self.keys.dictation.is_some() {
+            "Could not unregister a shortcut. Quit Input Router to release it."
+        } else {
+            "Input Router shortcuts are off."
+        }
+        .into();
+    }
+    #[cfg(target_os = "macos")]
+    pub fn toggle_space(&mut self, capture: bool) {
+        let Some(handle) = self.handle.as_ref() else {
+            return;
+        };
+        let id = if capture {
+            &mut self.keys.capture
+        } else {
+            &mut self.keys.dictation
+        };
+        if let Some(key) = *id {
+            match handle.unregister_shortcut(key) {
+                Ok(()) => {
+                    *id = None;
+                    self.keys.notice.clear();
+                }
+                Err(e) => self.keys.notice = e.to_string(),
+            }
+            return;
+        }
+        let chord = if capture { "alt+space" } else { "ctrl+space" };
+        match handle.register_shortcut(chord.parse().unwrap(), move |s, tx| {
+            if capture {
+                s.show_capture(tx);
+            } else {
+                s.dictate_global();
+            }
+        }) {
+            Ok(key) => {
+                *id = Some(key);
+                self.keys.notice = "Enabled for this session.".into();
+            }
+            Err(_) => {
+                self.keys.notice =
+                    format!("Could not register {chord}. Release it in the other app first.")
+            }
+        }
+    }
+}
+
+pub fn executable() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let exe = {
+        let bundled = exe.with_file_name("input-router-keys");
+        if exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) {
+            bundled
+        } else {
+            env!("IR_HELPER").into()
+        }
+    };
+    Ok(exe)
+}

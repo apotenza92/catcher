@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use input_router::{Action, KeyCode, Modifier, Platform, binding};
@@ -8,8 +8,33 @@ use rune::{
 };
 
 const SAMPLE: &str = "The cursor moves one letter at a time.\nJump to the start or end of this line.\nHold Shift to select a word.";
+mod capture;
+mod keyboard;
+#[cfg(feature = "speech")]
+mod media;
+#[cfg(feature = "speech")]
+mod model;
+#[cfg(feature = "speech")]
+mod speech;
+mod ui;
+#[cfg(windows)]
+mod windows_keys;
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Page {
+    #[default]
+    Capture,
+    Keyboard,
+    Practice,
+}
 struct State {
-    #[cfg(target_os = "macos")]
+    page: Page,
+    keys: keyboard::Keyboard,
+    draft: TextEdit,
+    message: String,
+    destination: usize,
+    folder: Option<std::path::PathBuf>,
+    #[cfg(feature = "speech")]
+    speech: speech::Speech,
     handle: Option<rune::AppHandle<Self>>,
     editor: TextEdit,
     practice: bool,
@@ -19,7 +44,14 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            #[cfg(target_os = "macos")]
+            page: Page::Capture,
+            keys: Default::default(),
+            draft: TextEdit::new(""),
+            message: String::new(),
+            destination: 0,
+            folder: None,
+            #[cfg(feature = "speech")]
+            speech: Default::default(),
             handle: None,
             editor: TextEdit::new(SAMPLE),
             practice: true,
@@ -107,7 +139,7 @@ fn button(id: &'static str, label: &'static str, active: bool, action: fn(&mut S
         .on_press(action)
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
+fn practice_view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
     let accent = tok::accent(4, true);
     let header = row()
@@ -197,7 +229,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .child(el().w_full().h(1.).fill(t.control_off))
         .child(guide)
         .child(
-            text("Only this editor is affected. System shortcuts are unchanged.")
+            text("Practice mode applies only to this editor.")
                 .font(type_::LABEL)
                 .color(t.text_secondary),
         )
@@ -206,9 +238,18 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 mod tray;
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().any(|s| s == "--keyboard") {
+        windows_keys::run();
+        return;
+    }
     tray::run(AppSpec {
-        min_size: Some((640., 510.)),
-        ..AppSpec::new("Input Router", (710., 550.), State::default, view)
+        scenes: &[
+            ("keyboard", |s| s.page = Page::Keyboard),
+            ("practice", |s| s.page = Page::Practice),
+        ],
+        min_size: Some((710., 600.)),
+        ..AppSpec::new("Input Router", (750., 640.), State::default, ui::view)
     });
 }
 
@@ -221,7 +262,7 @@ mod tests {
     fn practice_moves_selects_and_returns_to_typing() {
         let mut rt = Runtime::new(
             State::default(),
-            view,
+            practice_view,
             (710., 550.),
             Env {
                 scale: 1.,

@@ -1,74 +1,53 @@
 # Input Router
 
-Use the same physical shortcuts on macOS and Windows. Type or dictate a prompt once, then choose where it goes.
+A Rust and Rune menu bar app for macOS and Windows. Hold Caps Lock to edit text, draft a prompt in Quick Capture, or dictate locally. This is a development build. System shortcuts start **off** and opt-ins last for the session.
 
-**Early prototype.** The Rust app includes a keyboard practice editor and a shared routing engine. It only changes text inside the practice editor. It installs no global hooks, registers no system shortcuts and requires no Accessibility permission.
+## Build and run
 
-## Try it
+Install Rust with rustup, CMake and the platform build tools. Use Xcode Command Line Tools and Python 3 on macOS 14.4+, or Visual Studio C++ Build Tools with the Windows SDK on Windows 11.
 
-Install Rust with rustup and the native build tools for your OS (Xcode Command Line Tools on macOS or Visual Studio C++ Build Tools with the Windows SDK on Windows). The repository pins the Rust toolchain and a prerelease [Rune](https://github.com/anomalyco/rune) revision.
+- On Mac run `./scripts/build-macos.sh`, then open `target/debug/Input Router.app`. The script signs locally and adds no login item.
+- On Windows run `cargo run --locked`. The Windows adapter is experimental. Numbered desktops use [winvd](https://github.com/ciantic/VirtualDesktopAccessor/tree/rust/) and require Windows 11 24H2 build 26100.2605 or newer.
+- The keyboard icon opens the menu on Mac. On Windows click to capture or right-click for the menu. Close the window to keep the app running. **Stop All Shortcuts** releases Input Router's bindings and cancels recording. Quit exits the app.
 
-```sh
-cargo run --locked
-```
+## Quick Capture
 
-Input Router starts in the background. On macOS, click the keyboard icon in the menu bar and choose **Open Input Router**. On Windows, click the keyboard icon in the taskbar notification area to open the editor, or right-click for the menu. Closing the editor keeps the app running. Choose **Quit Input Router** to exit.
+Type or dictate, then choose T3 Code, Codex, ChatGPT, Claude or Clipboard. **Copy & open** writes the draft to your clipboard and launches the destination. Paste when ready. Command + Return or Ctrl + Enter performs the same action. Switching apps keeps the draft in memory. T3 Code can also open a project folder via the local `t3 app` CLI. Creating a remote project, addressing a particular thread and automatically submitting prompts are not supported.
 
-To build a local macOS app bundle without a Dock icon, run `./scripts/build-macos.sh` and open `target/debug/Input Router.app`. The script signs the bundle locally and does not install a login item.
+## Local dictation
 
-Click in the sample text. In **Hyper** mode the editor acts as if you are already holding Hyper. Press I to move to the start of the line, hold Shift and press L to select a character, then press M to delete it. The readout shows the corresponding macOS and Windows keys. **Type** switches back to ordinary typing and **Reset** restores the sample. Page keys show the key translation, since a short document may have nowhere to scroll.
+The first launch checks the Hugging Face cache and otherwise downloads the pinned English speech model over HTTPS to Input Router's application data folder. The current [Parakeet Unified English 0.6B Q8_0 model](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) is about 697 MiB and has its own [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). Downloads can resume. Size and SHA-256 must match before use. The app does not modify Handy's cache.
 
-Run `cargo test --locked` for the routing and headless editor tests. For a local screenshot, run `cargo run --locked --features snapshots -- --snap practice.png`.
+Press **Dictate** to start, then press again to stop. Allow microphone access when prompted. Recordings stop after two minutes. Audio stays in memory and is processed locally with Handy's [recorder](https://github.com/handy-computer/handy-recorder) and [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp). No Handy installation or API key is required. Global dictation tries the original focused text control and falls back to Quick Capture. On Windows direct insertion is limited to native Edit controls. On macOS it requires a writable Accessibility selection. Copying a draft exposes it to the system clipboard and any clipboard managers.
 
-## Migration from Simple Mac Fixes
+Optional playback control pauses a playing Music or Spotify track on Mac or an active Windows media session. The app tries to resume the same track or session when recording ends. macOS may ask for Automation access.
 
-| Capability | Planned owner |
+## Keyboard
+
+Use **Practice** to try the editing layer before enabling it. On macOS, disable competing Hyper and desktop shortcut features in Simple Mac Fixes first. The keyboard helper checks for conflicts before changing Caps Lock. It requires Accessibility permission. Release Option + Space in Raycast and Control + Space in Handy before assigning them here.
+
+| Shortcut | Behaviour |
 | --- | --- |
-| Caps Lock tap for Escape, hold for Hyper, Hyper + Escape for Caps Lock | Input Router |
-| Cursor movement, selection, deletion, Enter and plain-text paste | Input Router |
-| Optional app launch and hide shortcuts | Input Router, initially unassigned |
-| Numbered desktops and next/previous desktop shortcuts | Input Router |
-| Arrange Windows shortcut | Input Router, calling the platform action |
-| Instant Space transitions and the Mac window arrangement engine | Simple Mac Fixes |
-| Dock, Finder, mouse scrolling, maximise behaviour, volume and brightness controls | Simple Mac Fixes |
+| Tap Caps Lock / hold Caps Lock | Escape / Hyper |
+| Hyper + H J K L | Left, down, up, right |
+| Hyper + I O / semicolon and quote / U P | Line edges / word movement / page movement |
+| Hold Shift with movement | Select text |
+| Hyper + N M comma period | Delete word backward, character backward, character forward, word forward |
+| Hyper + Space / Backspace / Escape | Enter / forward delete / toggle Caps Lock |
+| Hyper + V | Plain paste on macOS, Ctrl + Shift + V on Windows where supported |
+| Hyper + 1–9 / Tab / grave | Optional numbered desktops / next / previous, with wraparound |
+| Option + Space or Win + Space | Quick Capture |
+| Ctrl + Space | Dictation |
 
-The engine recognises desktop, paste, Caps Lock and arrange actions. They have no system effects yet. The initial Arrange mapping preserves Hyper + Shift + A. Quick Capture, dictation integration and automatic game exclusions are new work. Keep existing shortcuts enabled until each replacement is verified, then hand over one binding at a time.
+On Mac the optional app layer toggles the browser, T3 Code, Terminal, Messages, Messenger, WhatsApp, Signal, Teams and OpenClaw. Hyper + Shift + A forwards the existing Arrange Windows chord. Simple Mac Fixes still owns window placement, system Space animations, Dock, Finder, mouse and hardware controls. Input Router uses a native Swift helper for HID mapping, clipboard restoration, app activation and desktop jumps. Its lifetime is tied to the UI's input pipe.
 
-## How it should work
+Windows hooks are limited to the work applications listed in `src/windows_keys.rs`. Unknown foreground apps pass through. The worker removes the hook while a process listed in the Windows GameConfigStore is running. Detection is best effort. Quit before playing games that require all hooks to be absent. Other apps' shortcuts remain independent.
 
-Hold Caps Lock and press H, J, K or L to move the cursor. Add Shift to select text. Tap Caps Lock on its own for Escape. The same fingers should do the same job on either platform, even when the underlying shortcuts differ.
+## Development
 
-For example, Hyper + I moves to the beginning of a line. On macOS, Input Router would send Command + Left. On Windows, it would send Home.
+- `cargo test --locked` runs the router and headless UI tests. On Mac it also checks native mappings without installing event taps.
+- `cargo run --features snapshots -- --snap capture.png --scale 1` renders Quick Capture. Add `--scene keyboard` or `--scene practice` for the other pages.
+- For a speech smoke test set `IR_TEST_PCM` to a raw 16 kHz mono little-endian f32 recording containing “quick brown fox” and run `cargo test --bin input-router english -- --ignored`.
+- The weekly catalog workflow compares the pin with [Handy's English best pick](https://github.com/cjpais/Handy/blob/main/src-tauri/src/catalog/catalog.json). Run `python3 scripts/sync-model.py` with Python 3.11+ to refresh the build pin and preserve the previous model as an offline fallback. Review model terms and run the smoke test before release. Clients follow the app's verified model pin, without fetching a moving catalog at runtime.
 
-### Proposed shortcuts
-
-| Action | macOS | Windows |
-| --- | --- | --- |
-| Open launcher | Command + Space | Alt + Space |
-| Search files | Option + Command + Space | Win + Alt + Space |
-| Dictate into the focused field | Control + Space | Ctrl + Space |
-| Open Quick Capture | Option + Space | Win + Space |
-| Switch desktops | Hyper + 1–9 | Hyper + 1–9 |
-| Next desktop | Hyper + Tab | Hyper + Tab |
-| Previous desktop | Hyper + grave accent | Hyper + grave accent |
-
-These are proposed bindings for a typical keyboard layout. Profiles should let users keep system shortcuts they rely on, such as Win + Space for switching input languages.
-
-### Quick Capture
-
-Open a small text field from anywhere. Type a prompt or use the same dictation shortcut you use in other apps. Choose a destination without losing the draft.
-
-Initial destinations under consideration include T3 Code, Codex, Claude and ChatGPT. For project-aware apps, the goal is to choose a project or thread before sending. Each integration should make clear whether it can open a draft or submit a prompt.
-
-### Game Mode
-
-On Windows, the first release should include a strict mode that removes Input Router's keyboard hooks and unregisters its shortcuts while a recognised game is running. It should also support manual pause and per-app exclusions for games, emulators and remote desktops. Other apps manage their own global shortcuts.
-
-## First milestone
-
-Prove the keyboard layer on both platforms before building Quick Capture.
-
-- Test tap versus hold, continuous movement, Shift selection and key release in different orders.
-- Verify word and line navigation in editors, browsers and terminals.
-- Check that switching focus or pausing mid-shortcut leaves no stuck modifiers.
-- Test game exclusions in windowed, borderless and fullscreen modes, including switching away from a game and back.
+See [third-party notices](THIRD-PARTY.md).

@@ -96,3 +96,14 @@ fn suspend_releases_all_outputs_and_forgets_hyper() {
     assert_eq!(r.route(Down('h', false), NOW), Output::Pass);
     assert_eq!(r.route(HyperUp, NOW), Output::Pass);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_mac_rules_without_installing_event_taps() {
+    let output = std::process::Command::new(env!("IR_HELPER"))
+        .arg("--test")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok\n");
+}
