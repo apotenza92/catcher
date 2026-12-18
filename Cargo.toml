@@ -1,0 +1,14 @@
+[package]
+name = "input-router"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "b9afa8288e1022f05a21f2be505e6e653ce74f8c", default-features = false, features = ["desktop-shell", "headless", "embedded-fonts", "text-full", "metal-backend", "metal-wgsl-compiler", "text-edit", "cpu-boot", "png", "accessibility"] }
+
+[profile.dev]
+debug = 0
+
+[features]
+snapshots = ["rune/devtools"]
