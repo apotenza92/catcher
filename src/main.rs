@@ -9,6 +9,8 @@ use rune::{
 
 const SAMPLE: &str = "The cursor moves one letter at a time.\nJump to the start or end of this line.\nHold Shift to select a word.";
 struct State {
+    #[cfg(target_os = "macos")]
+    handle: Option<rune::AppHandle<Self>>,
     editor: TextEdit,
     practice: bool,
     last: Option<(char, bool)>,
@@ -17,6 +19,8 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            handle: None,
             editor: TextEdit::new(SAMPLE),
             practice: true,
             last: None,
@@ -199,8 +203,10 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         )
 }
 
+mod tray;
+
 fn main() {
-    rune::run(AppSpec {
+    tray::run(AppSpec {
         min_size: Some((640., 510.)),
         ..AppSpec::new("Input Router", (710., 550.), State::default, view)
     });

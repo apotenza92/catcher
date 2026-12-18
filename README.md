@@ -12,6 +12,10 @@ Install Rust with rustup and the native build tools for your OS (Xcode Command L
 cargo run --locked
 ```
 
+Input Router starts in the background. On macOS, click the keyboard icon in the menu bar and choose **Open Input Router**. On Windows, click the keyboard icon in the taskbar notification area to open the editor, or right-click for the menu. Closing the editor keeps the app running. Choose **Quit Input Router** to exit.
+
+To build a local macOS app bundle without a Dock icon, run `./scripts/build-macos.sh` and open `target/debug/Input Router.app`. The script signs the bundle locally and does not install a login item.
+
 Click in the sample text. In **Hyper** mode the editor acts as if you are already holding Hyper. Press I to move to the start of the line, hold Shift and press L to select a character, then press M to delete it. The readout shows the corresponding macOS and Windows keys. **Type** switches back to ordinary typing and **Reset** restores the sample. Page keys show the key translation, since a short document may have nowhere to scroll.
 
 Run `cargo test --locked` for the routing and headless editor tests. For a local screenshot, run `cargo run --locked --features snapshots -- --snap practice.png`.
