@@ -1,5 +1,9 @@
 name: Desktop
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['release/**', 'scripts/homebrew.py', '**.md', '.github/workflows/release.yml']
+  pull_request:
 permissions:
   contents: read
 jobs:

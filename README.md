@@ -4,7 +4,17 @@
 
 **Catch a thought.** Speak to type at your cursor, or send a prompt straight to your favourite AI app.
 
-A Rust and Rune menu bar and tray app for macOS, Windows and Linux. Hold Caps Lock to edit text, draft a prompt in Quick Capture, or dictate locally. This is a development build. System shortcuts start **off** and opt-ins last for the session.
+A Rust and Rune menu bar and tray app for macOS, Windows and Linux. Hold Caps Lock to edit text, draft a prompt in Quick Capture, or dictate locally. System shortcuts start **off** and opt-ins last for the session.
+
+## Install
+
+Download a [release](https://github.com/apotenza92/catcher/releases/latest) for your computer.
+
+- **macOS 14.4 or later** — extract the arm64 (Apple silicon) or x64 (Intel) zip and move Catcher to Applications. Alternatively, run `brew install --cask apotenza92/tap/catcher` after adding and trusting the tap.
+- **Windows 11 x64** — extract the zip and run `catcher.exe`. The Windows package is unsigned.
+- **Linux x64** — extract the archive built on Ubuntu 24.04, then run `./install.sh` from the extracted Catcher folder. See the Linux section for desktop dependencies.
+
+Open Settings from the net icon and enable the shortcuts you want. Catcher downloads a dictation model on first launch if needed. Audio and text history stay on disk until you delete them.
 
 ## Build and run
 
