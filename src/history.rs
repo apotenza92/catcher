@@ -85,21 +85,6 @@ impl Draft {
         editor.insert(&text);
         (state, editor, target)
     }
-    pub fn fork(
-        &self,
-        current: &str,
-        current_target: usize,
-        value: &str,
-        target: usize,
-    ) -> io::Result<Self> {
-        self.save(current, current_target)?;
-        let copy = Self {
-            slot: self.slot,
-            ..Default::default()
-        };
-        copy.save(value, target)?;
-        Ok(copy)
-    }
     pub fn save(&self, text: &str, target: usize) -> io::Result<()> {
         let Some(slot) = self.slot else { return Ok(()) };
         let mut old = self.last.borrow_mut();

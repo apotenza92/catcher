@@ -107,10 +107,6 @@ pub(super) fn history_page(p: Paint, s: &State) -> El {
                     }
                 },
             ));
-        } else {
-            actions = actions.child(p.action("refresh", "Refresh", false, |s, _| {
-                s.library.refresh(s.handle.clone())
-            }));
         }
         let status = if lib.active == Some(id) {
             "Recording…"
@@ -193,9 +189,6 @@ pub(super) fn history_page(p: Paint, s: &State) -> El {
             tx.focus("history-search", true);
         }));
     }
-    controls = controls.child(p.action("refresh", "Refresh", false, |s, _| {
-        s.library.refresh(s.handle.clone())
-    }));
     if offset > 0 {
         controls = controls.child(p.action("newer", "Newer", false, move |s, _| {
             if searching {
@@ -221,27 +214,16 @@ pub(super) fn history_page(p: Paint, s: &State) -> El {
         let id = *id;
         let mut actions = row().items_center().gap(6.);
         if !preview.is_empty() && !searching {
-            actions = actions
-                .child(
-                    p.action(&format!("hud-{idx}"), "Open in HUD", false, move |s, _| {
-                        if let Some((_, status, value)) =
-                            s.library.summaries.iter().find(|r| r.0 == id)
-                        {
-                            let target = status.split_once(" · ").and_then(|(name, _)| {
-                                crate::capture::APPS.iter().position(|app| *app == name)
-                            });
-                            s.reopen_history(value.clone(), target);
-                        }
-                    }),
-                )
-                .child(
-                    p.action(&format!("quick-copy-{idx}"), "Copy", false, move |s, tx| {
-                        if let Some((_, _, value)) = s.library.summaries.iter().find(|r| r.0 == id)
-                        {
-                            copy_text(tx, value.clone());
-                        }
-                    }),
-                );
+            actions = actions.child(p.action(
+                &format!("quick-copy-{idx}"),
+                "Copy",
+                false,
+                move |s, tx| {
+                    if let Some((_, _, value)) = s.library.summaries.iter().find(|r| r.0 == id) {
+                        copy_text(tx, value.clone());
+                    }
+                },
+            ));
         }
         actions = actions.child(
             p.action(&format!("entry-{idx}"), "View", false, move |s, _| {
@@ -310,22 +292,6 @@ fn block(p: Paint, idx: usize, kind: &str, value: &str) -> El {
         .gap(6.)
         .child(p.label(kind).wrap())
         .child(spacer())
-        .child(p.action(
-            &format!("reopen-{idx}"),
-            "Open in HUD",
-            false,
-            move |s, _| {
-                if let Some((_, text)) = s.library.entries.get(idx) {
-                    let target = s
-                        .library
-                        .entries
-                        .iter()
-                        .find(|(k, _)| k == "Destination")
-                        .and_then(|(_, v)| crate::capture::APPS.iter().position(|app| app == v));
-                    s.reopen_history(text.clone(), target);
-                }
-            },
-        ))
         .child(
             p.action(&format!("copy-{idx}"), "Copy", false, move |s, tx| {
                 if let Some((_, text)) = s.library.entries.get(idx) {
@@ -426,15 +392,6 @@ mod tests {
         assert!(Draft::restore("editor.current").1.text.is_empty());
         lib.remove(id, None);
         assert!(lib.ids.is_empty());
-        hud.save("in progress", 1).unwrap();
-        let copy = hud.fork("in progress!", 1, &body.text, target).unwrap();
-        let (_, restored, app) = Draft::restore("hud.current");
-        assert_eq!((&restored.text, app), (&body.text, target));
-        copy.save("edited copy", target).unwrap();
-        lib.refresh(None);
-        assert_eq!(lib.ids.len(), 2);
-        assert!(lib.summaries.iter().any(|(_, _, v)| v == "in progress!"));
-        assert!(lib.summaries.iter().any(|(_, _, v)| v == "edited copy"));
     }
     // Run UI actions with a fresh profile so tests never touch a user's history.
     #[test]
@@ -505,25 +462,26 @@ mod tests {
         click(&mut rt, "latest-version");
         assert!(rt.find("copy-202").is_some());
         click(&mut rt, "back");
-        assert!(rt.find("hud-0").is_some());
+        assert!(rt.find("hud-0").is_none());
+        assert!(rt.find("refresh").is_none());
+        assert!(rt.find("quick-copy-0").is_some());
         click(&mut rt, "entry-0");
         click(&mut rt, "delete");
         assert!(wav.exists());
         click(&mut rt, "delete");
-        click(&mut rt, "refresh");
         assert!(!wav.exists());
         assert!(rt.state.library.ids.is_empty());
         let prompt = "  Review this 🦀\nwith two lines.  ";
         let attempt = crate::capture::Submission::new(0, prompt.into());
         assert!(attempt.finish("Copy failed"));
-        click(&mut rt, "refresh");
+        click(&mut rt, "History");
         assert_eq!(rt.state.library.ids.len(), 1);
         assert_eq!(rt.state.library.summaries[0].1, "T3 Code · Copy failed");
         click(&mut rt, "entry-0");
         assert!(rt.find("listen").is_none());
         assert!(rt.find("retranscribe").is_none());
         assert!(rt.find("copy-2").is_some());
-        assert!(rt.find("reopen-2").is_some());
+        assert!(rt.find("reopen-2").is_none());
         assert!(rt.find("reopen-1").is_none());
         assert_eq!(
             rt.state.library.entries[2],

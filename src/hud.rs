@@ -118,33 +118,6 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
     });
 }
 impl State {
-    #[cfg(feature = "speech")]
-    pub fn reopen_history(&mut self, value: String, destination: Option<usize>) {
-        if self.speech.busy && self.speech.composing {
-            self.library.message = "Finish dictating before opening a draft.".into();
-            return;
-        }
-        let Some(h) = &self.panels else {
-            self.library.message = "Quick Capture is unavailable.".into();
-            return;
-        };
-        let target = destination.unwrap_or(self.destination);
-        self.library.message.clear();
-        h.compose.update_urgent(move |p, tx| {
-            let Ok(copy) = p.autosave.fork(&p.draft.text, p.target, &value, target) else {
-                p.parent.update(|s, _| {
-                    s.library.message = "Could not save a copy. Your HUD draft is unchanged.".into()
-                });
-                return;
-            };
-            p.autosave = copy;
-            p.draft = TextEdit::new("");
-            p.draft.insert(&value);
-            p.target = target;
-            p.status.clear();
-            p.open(tx);
-        });
-    }
     fn capture_unavailable(&mut self) {
         self.keys.notice = "Quick Capture is unavailable on this display.".into();
         self.page = Page::General;
@@ -329,7 +302,12 @@ impl Panel {
         if let Some(w) = &self.window {
             if !self.voice {
                 #[cfg(feature = "speech")]
-                self.parent.update(|s, _| s.speech.composing = false);
+                self.parent.update(|s, _| {
+                    s.speech.composing = false;
+                    if s.page == Page::History {
+                        s.library.refresh(s.handle.clone());
+                    }
+                });
                 w.release_keys();
             }
             w.hide();
@@ -358,6 +336,12 @@ impl Panel {
                     "Copy and history save failed"
                 }
                 .into();
+                #[cfg(feature = "speech")]
+                p.parent.update(|s, _| {
+                    if s.page == Page::History {
+                        s.library.refresh(s.handle.clone());
+                    }
+                });
                 return;
             }
             if p.draft.text == draft {

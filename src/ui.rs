@@ -512,7 +512,7 @@ mod tests {
                 #[cfg(feature = "speech")]
                 (Page::Vocabulary, &["refresh-words"]),
                 #[cfg(feature = "speech")]
-                (Page::History, &["refresh"]),
+                (Page::History, &["history-search"]),
                 #[cfg(feature = "speech")]
                 (Page::Dictation, &["Dictation", "media", "resume"]),
                 #[cfg(not(feature = "speech"))]
