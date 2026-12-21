@@ -12,6 +12,10 @@
     <linearGradient id="grip" x2="0" y2="1">
       <stop stop-color="#ffe06b"/><stop offset="1" stop-color="#ff7743"/>
     </linearGradient>
+    <linearGradient id="inside" x2="0" y2="1">
+      <stop stop-color="#362077"/><stop offset=".6" stop-color="#175fa9"/><stop offset="1" stop-color="#159bbd"/>
+    </linearGradient>
+    <clipPath id="opening"><ellipse rx="24" ry="11"/></clipPath>
   </defs>
   <rect x="2" y="2" width="96" height="96" rx="23" fill="url(#sky)"/>
   <g stroke-linecap="round" stroke-linejoin="round" fill="none">
@@ -20,7 +24,14 @@
     <path d="M16 78 37 57" stroke="url(#grip)" stroke-width="9"/>
     <path d="M29 65 37 57" stroke="#fff6d2" stroke-width="8"/>
     <path d="M25 63 31 69" stroke="#ff685c" stroke-width="3"/>
-    <ellipse cx="54" cy="40" rx="24" ry="11" transform="rotate(-45 54 40)" stroke="#fffdf4" stroke-width="5.8" fill="#393097"/>
+    <g transform="translate(54 40) rotate(-45)">
+      <ellipse rx="24" ry="11" fill="url(#inside)"/>
+      <g clip-path="url(#opening)">
+        <path d="M-24 -3 Q0 10 24 -3 M-11 -9 Q-12 2 -6 12 M11 -9 Q12 2 6 12" stroke="#58bbde" stroke-width="2"/>
+        <path d="M-24 2 C-16 -7 16 -7 24 2 L24 -12 H-24Z" fill="#291c72" stroke="#429cda" stroke-width="1.5"/>
+      </g>
+      <ellipse rx="24" ry="11" stroke="#fffdf4" stroke-width="5.8"/>
+    </g>
     <g transform="translate(25.5 29) rotate(-24)">
       <path d="M0 0 C-17-23-21-1-10 2 C-17 10-5 16 0 4 C5 16 17 10 10 2 C21-1 17-23 0 0" fill="url(#wing)"/>
       <path d="M0-1 Q-1-7-4-9 M0-1 Q1-7 4-9" stroke="#382078" stroke-width="1.5"/>
