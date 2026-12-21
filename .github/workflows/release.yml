@@ -1,0 +1,53 @@
+name: Validate release and attest Homebrew bundle
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  verify-macos:
+    runs-on: macos-15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check staged release against the tagged checksums
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release download "$GITHUB_REF_NAME" -D dist -p 'Catcher-*'
+          cd dist
+          shasum -a 256 Catcher-* > sums
+          diff -u "../release/$GITHUB_REF_NAME.sha256" sums
+          unzip -tq "Catcher-$GITHUB_REF_NAME-windows-x64.zip"
+          tar tzf "Catcher-$GITHUB_REF_NAME-linux-x64.tar.gz" | grep '^Catcher/catcher$'
+          for arch in arm64 x64; do
+            ditto -x -k "Catcher-$GITHUB_REF_NAME-macos-$arch.zip" "$arch"
+            app="$arch/Catcher.app"
+            test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
+            test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.apotenza.InputRouter
+            for file in catcher catcher-keys; do
+              bin="$app/Contents/MacOS/$file"
+              test "$(lipo -archs "$bin")" = "${arch/x64/x86_64}"
+              codesign -dv --verbose=4 "$bin" 2>&1 | grep 'TeamIdentifier=27JL2VERNC'
+              codesign -dv --verbose=4 "$bin" 2>&1 | grep 'flags=.*runtime'
+            done
+            codesign --verify --strict --deep "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute -vv "$app"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 scripts/homebrew.py && ruby -c publication/Casks/catcher.rb
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: homebrew-publication.tar.gz
+      - run: gh release upload "$GITHUB_REF_NAME" homebrew-publication.tar.gz "release/$GITHUB_REF_NAME.sha256" --clobber
