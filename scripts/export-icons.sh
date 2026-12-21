@@ -4,6 +4,17 @@ set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Rebuild the 3D foreground with --render, or if the generated SVG is missing.
+if [ "${1:-}" = "--render" ] || [ ! -f assets/net.svg ]; then
+    blender -b --python-exit-code 1 -P scripts/model-icon.py -- 1024
+    python3 - <<'PYTHON'
+from pathlib import Path
+import base64
+image = base64.b64encode(Path("target/net-render.png").read_bytes()).decode()
+source = Path("scripts/net.svg.in").read_text()
+Path("assets/net.svg").write_text(source.replace("net-render.png", "data:image/png;base64," + image))
+PYTHON
+fi
 mkdir "$work/net.iconset"
 sed -e '/<rect/d' -e 's/#faf9f6/black/g' assets/net-small.svg > "$work/template.svg"
 mkdir -p assets/hicolor assets/tray
