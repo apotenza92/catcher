@@ -7,12 +7,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev cmake libglib2.0-bin
       - run: cargo test --locked
       - if: runner.os == 'macOS'
-        run: scripts/build-macos.sh
-      - if: runner.os == 'Windows'
+        run: |
+          scripts/build-macos.sh
+          swiftc native/macos/HyperKey.swift tests/HyperKeyTests.swift -o "$RUNNER_TEMP/hyper-tests"
+          "$RUNNER_TEMP/hyper-tests"
+      - if: runner.os != 'macOS'
         run: cargo build --locked

@@ -5,14 +5,12 @@ import IOKit
 import IOKit.hid
 
 /// Caps Lock becomes Hyper (Control-Option-Command), Escape when pressed alone. Under Hyper,
-/// some keys move and delete text, and some open apps (`HyperKey`).
+/// some keys move and delete text (`HyperKey`).
 ///
 /// Caps Lock reports no release, so each keyboard sends F18 for it instead (`UserKeyMapping`,
 /// set on each keyboard while this runs, kept for any other mapping that keyboard has, and
 /// taken away when it stops, and at the next start after a crash). The keys are caught at the
-/// HID level on a thread of their own, as the desktop shortcuts are, so a key press never waits
-/// on the rest of the app. The tap must come before the desktop shortcuts' tap, so that it
-/// sees Hyper's modifiers: `Input Router` starts it last.
+/// HID level on a dedicated thread.
 public final class HyperKeyFeature {
     /// How often the keyboards are checked for the mapping: a keyboard connected later, or one
     /// whose mapping System Settings set again, gets it back within this time.
@@ -51,7 +49,7 @@ public final class HyperKeyFeature {
             ready.signal()
             if started { CFRunLoopRun() }
         }
-        thread.name = "Input Router Hyper key"
+        thread.name = "Catcher Hyper key"
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
@@ -148,16 +146,6 @@ public final class HyperKeyFeature {
             swallowedKeys.insert(key)
             return false
         }
-        if HyperKey.pastesPlainText(key, held: event.flags) {
-            if !repeated { DispatchQueue.main.async { PlainTextPaste.paste() } }
-            swallowedKeys.insert(key)
-            return false
-        }
-        if args.contains("--apps"), let app = HyperKey.app(for: key, held: event.flags) {
-            if !repeated { DispatchQueue.main.async { Self.open(app) } }
-            swallowedKeys.insert(key)
-            return false
-        }
         if let output = HyperKey.output(for: key, held: event.flags) {
             event.setIntegerValueField(.keyboardEventKeycode, value: output.keyCode)
             event.flags = output.flags
@@ -201,27 +189,6 @@ public final class HyperKeyFeature {
             event.setIntegerValueField(.eventSourceUserData, value: ownEvent)
             event.post(tap: .cghidEventTap)
         }
-    }
-
-    /// Opens the app, or brings it forward with a window when it runs already, as a click on
-    /// its Dock icon does. When the app is in front already, it hides it instead, unless --raise-only is set. An app that is not on this Mac
-    /// gives the alert sound.
-    private static func open(_ app: HyperKey.App) {
-        let workspace = NSWorkspace.shared
-        let url: URL? = switch app {
-        case .browser: URL(string: "https://example.com").flatMap { workspace.urlForApplication(toOpen: $0) }
-        case .app(let bundleIdentifier, _): workspace.urlForApplication(withBundleIdentifier: bundleIdentifier)
-        }
-        guard let url else { NSSound.beep(); return }
-        let hides = !args.contains("--raise-only")
-        if hides, let front = workspace.frontmostApplication, !front.isHidden,
-           let identifier = front.bundleIdentifier, identifier == Bundle(url: url)?.bundleIdentifier {
-            front.hide()
-            return
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        workspace.openApplication(at: url, configuration: configuration)
     }
 
     private static func toggleCapsLock() {

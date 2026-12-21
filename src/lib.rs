@@ -7,12 +7,15 @@ use std::{collections::BTreeMap, time::Duration};
 pub enum Platform {
     Mac,
     Windows,
+    Linux,
 }
 
 impl Default for Platform {
     fn default() -> Self {
         if cfg!(windows) {
             Self::Windows
+        } else if cfg!(target_os = "linux") {
+            Self::Linux
         } else {
             Self::Mac
         }
@@ -74,12 +77,7 @@ pub enum Action {
         modifier: Option<Modifier>,
         shift: bool,
     },
-    PastePlain,
     ToggleCaps,
-    Desktop(u8),
-    NextDesktop,
-    PreviousDesktop,
-    Arrange,
 }
 
 impl Action {
@@ -98,18 +96,13 @@ impl Action {
             .flatten()
             .collect::<Vec<_>>()
             .join(" + "),
-            Self::PastePlain => "Paste plain text".into(),
             Self::ToggleCaps => "Toggle Caps Lock".into(),
-            Self::Desktop(n) => format!("Desktop {n}"),
-            Self::NextDesktop => "Next desktop".into(),
-            Self::PreviousDesktop => "Previous desktop".into(),
-            Self::Arrange => "Arrange windows".into(),
         }
     }
 }
 
 // Printable keys use their lowercase US positions. Control characters represent
-// Tab, Escape and Backspace. Adapters translate scan codes, not typed text.
+// Escape and Backspace. Adapters translate scan codes, not typed text.
 pub fn binding(os: Platform, key: char, shift: bool) -> Option<Action> {
     let mac = os == Platform::Mac;
     let word = Some(if mac {
@@ -130,18 +123,13 @@ pub fn binding(os: Platform, key: char, shift: bool) -> Option<Action> {
         'o' => (KeyCode::End, None),
         'u' => (KeyCode::PageUp, None),
         'p' => (KeyCode::PageDown, None),
-        'a' if shift => return Some(Action::Arrange),
         _ if shift => return None,
         'n' => (KeyCode::Backspace, word),
         'm' => (KeyCode::Backspace, None),
         ',' | '\x08' => (KeyCode::Delete, None),
         '.' => (KeyCode::Delete, word),
         ' ' => (KeyCode::Enter, None),
-        'v' => return Some(Action::PastePlain),
         '\x1b' => return Some(Action::ToggleCaps),
-        '1'..='9' => return Some(Action::Desktop(key as u8 - b'0')),
-        '\t' => return Some(Action::NextDesktop),
-        '`' => return Some(Action::PreviousDesktop),
         _ => return None,
     };
     Some(Action::Stroke {

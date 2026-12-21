@@ -52,10 +52,15 @@ fn acquire(
         env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or(home.join("AppData/Local"))
+    } else if cfg!(target_os = "linux") {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share"))
     } else {
         home.join("Library/Application Support")
-    }
-    .join("Input Router/models");
+    };
+    let dir = crate::appearance::profile(dir).join("models");
     let path = dir.join(format!("{hash}.gguf"));
     let cache = hub
         .join(format!("models--{}", repo.replace('/', "--")))

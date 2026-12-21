@@ -1,5 +1,13 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+        println!("cargo:rerun-if-changed=assets/net.ico");
+        println!("cargo:rerun-if-changed=catcher.rc");
+        embed_resource::compile_for("catcher.rc", ["catcher"], embed_resource::NONE)
+            .manifest_required()
+            .expect("embed Windows app icon");
+        return;
+    }
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "macos" {
         return;
     }
@@ -10,7 +18,7 @@ fn main() {
         "x86_64" => "x86_64",
         _ => panic!("Unsupported macOS target"),
     };
-    let helper = dir.join("input-router-keys");
+    let helper = dir.join("catcher-keys");
     let mut cmd = Command::new("xcrun");
     cmd.args([
         "swiftc",

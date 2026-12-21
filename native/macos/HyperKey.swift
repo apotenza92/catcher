@@ -85,56 +85,6 @@ public enum HyperKey {
         return movement[key] ?? editing[key]
     }
 
-    /// An app that a key under Hyper opens or brings forward.
-    public enum App: Equatable {
-        /// The app that opens web links, read at each press.
-        case browser
-        case app(bundleIdentifier: String, name: String)
-
-        public var name: String {
-            switch self {
-            case .browser: "Web browser"
-            case .app(_, let name): name
-            }
-        }
-    }
-
-    /// Optional legacy app layer. Shift is part of each shortcut.
-    public static let appKeys: [(keyCode: Int, shift: Bool, key: String, app: App)] = [
-        (kVK_ANSI_A, false, "A", .browser),
-        (kVK_ANSI_S, false, "S", .app(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code")),
-        (kVK_ANSI_S, true, "S", .app(bundleIdentifier: "ai.openclaw.mac", name: "OpenClaw")),
-        (kVK_ANSI_D, false, "D", .app(bundleIdentifier: "com.apple.Terminal", name: "Terminal")),
-        (kVK_ANSI_Q, false, "Q", .app(bundleIdentifier: "com.apple.MobileSMS", name: "Messages")),
-        (kVK_ANSI_W, false, "W", .app(bundleIdentifier: "com.facebook.messenger.desktop.beta", name: "Messenger")),
-        (kVK_ANSI_E, false, "E", .app(bundleIdentifier: "net.whatsapp.WhatsApp", name: "WhatsApp")),
-        (kVK_ANSI_R, false, "R", .app(bundleIdentifier: "org.whispersystems.signal-desktop", name: "Signal")),
-        (kVK_ANSI_T, false, "T", .app(bundleIdentifier: "com.microsoft.teams2", name: "Microsoft Teams")),
-    ]
-
-    private struct AppKey: Hashable {
-        let keyCode: Int64
-        let shift: Bool
-    }
-
-    private static let appsByKey = Dictionary(uniqueKeysWithValues: appKeys.map {
-        (AppKey(keyCode: Int64($0.keyCode), shift: $0.shift), $0.app)
-    })
-
-    /// The app that Hyper and this key open. Shift chooses the shifted keys; nil with another held
-    /// modifier, or with Shift on a key that has no shifted app, so those stay free for the
-    /// person's own shortcuts.
-    public static func app(for keyCode: Int64, held: CGEventFlags) -> App? {
-        guard held.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty else { return nil }
-        return appsByKey[AppKey(keyCode: keyCode, shift: held.contains(.maskShift))]
-    }
-
-    /// Hyper + V pastes without formatting.
-    public static func pastesPlainText(_ keyCode: Int64, held: CGEventFlags) -> Bool {
-        keyCode == Int64(kVK_ANSI_V)
-            && held.intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand]).isEmpty
-    }
-
     /// Whether this key under Hyper turns Caps Lock on or off.
     public static func togglesCapsLock(_ keyCode: Int64) -> Bool {
         keyCode == Int64(kVK_Escape)

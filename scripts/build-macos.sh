@@ -2,6 +2,7 @@
 # Build a local, ad-hoc signed menu bar app. No installation or login item.
 set -eu
 cd "$(dirname "$0")/.."
+identity=${CATCHER_SIGNING_IDENTITY:-${INPUT_ROUTER_SIGNING_IDENTITY:--}}
 manifest=$(mktemp)
 trap 'rm -f "$manifest"' EXIT
 case "${1:-debug}" in
@@ -10,10 +11,10 @@ case "${1:-debug}" in
     *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 dir="${CARGO_TARGET_DIR:-target}/$profile"
-app="$dir/Input Router.app"
+app="$dir/Catcher.app"
 mkdir -p "$app/Contents/MacOS"
-cp "$dir/input-router" "$app/Contents/MacOS/input-router.new"
-mv "$app/Contents/MacOS/input-router.new" "$app/Contents/MacOS/input-router"
+cp "$dir/catcher" "$app/Contents/MacOS/catcher.new"
+mv "$app/Contents/MacOS/catcher.new" "$app/Contents/MacOS/catcher"
 helper=$(python3 - "$manifest" <<'PYTHON'
 import json,sys
 for line in open(sys.argv[1]):
@@ -25,10 +26,12 @@ for line in open(sys.argv[1]):
 sys.exit("Missing macOS keyboard helper")
 PYTHON
 )
-cp "$helper" "$app/Contents/MacOS/input-router-keys.new"
-mv "$app/Contents/MacOS/input-router-keys.new" "$app/Contents/MacOS/input-router-keys"
-codesign --force --sign - "$app/Contents/MacOS/input-router-keys"
+cp "$helper" "$app/Contents/MacOS/catcher-keys.new"
+mv "$app/Contents/MacOS/catcher-keys.new" "$app/Contents/MacOS/catcher-keys"
+# Preserve the helper’s signing identifier across the rename for Accessibility.
+codesign --force --identifier input-router-keys --timestamp=none --sign "$identity" "$app/Contents/MacOS/catcher-keys"
 mkdir -p "$app/Contents/Resources"
+cp assets/net.icns "$app/Contents/Resources/"
 cp THIRD-PARTY.md "$app/Contents/Resources/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -36,8 +39,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>CFBundleIdentifier</key><string>com.apotenza.InputRouter</string>
-    <key>CFBundleName</key><string>Input Router</string>
-    <key>CFBundleExecutable</key><string>input-router</string>
+    <key>CFBundleIconFile</key><string>net.icns</string>
+    <key>CFBundleName</key><string>Catcher</string>
+    <key>CFBundleExecutable</key><string>catcher</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>
@@ -47,6 +51,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
+codesign --force --timestamp=none --sign "$identity" "$app"
 codesign --verify --strict "$app"
 echo "$app"

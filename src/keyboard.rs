@@ -1,26 +1,35 @@
 //! Session-scoped keyboard worker. Closing stdin removes hooks on normal exit
 //! and if the UI dies. Only status messages cross the process boundary.
 use crate::State;
+use std::process::Child;
+#[cfg(not(target_os = "linux"))]
 use std::{
     io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
 };
 
 #[derive(Default)]
 pub struct Keyboard {
+    pub selected: Option<&'static str>,
+    pub hovered: Option<&'static str>,
     worker: Option<Child>,
     #[cfg(windows)]
     pub quick: bool,
     #[cfg(windows)]
     pub voice: bool,
-    pub apps: bool,
-    pub spaces: bool,
-    pub raise_only: bool,
     pub capture: Option<rune::ShortcutId>,
     pub dictation: Option<rune::ShortcutId>,
     pub notice: String,
 }
 impl Keyboard {
+    #[cfg(all(windows, feature = "speech"))]
+    pub fn cancel_on_escape(&mut self, enabled: bool) {
+        use std::io::Write;
+        if let Some(input) = self.worker.as_mut().and_then(|child| child.stdin.as_mut()) {
+            let _ = writeln!(input, "{}", if enabled { "recording" } else { "idle" });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
     pub fn active(&self) -> bool {
         self.worker.is_some()
     }
@@ -30,6 +39,7 @@ impl Keyboard {
             let _ = child.wait();
         }
     }
+    #[cfg(not(target_os = "linux"))]
     pub fn start(&mut self, _handle: Option<rune::AppHandle<State>>) -> Result<(), String> {
         self.stop();
         let exe = executable()?;
@@ -37,15 +47,6 @@ impl Keyboard {
         cmd.arg("--keyboard")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        if self.spaces {
-            cmd.arg("--spaces");
-        }
-        if self.apps {
-            cmd.arg("--apps");
-        }
-        if self.raise_only {
-            cmd.arg("--raise-only");
-        }
         #[cfg(windows)]
         {
             if self.quick {
@@ -78,8 +79,10 @@ impl Keyboard {
                             return;
                         }
                         match message.as_str() {
-                            "capture" => s.show_capture(tx),
+                            "capture" => s.quick(tx),
                             "voice" => s.dictate_global(),
+                            #[cfg(feature = "speech")]
+                            "cancel" => s.cancel_dictation(),
                             _ => {}
                         }
                     });
@@ -119,13 +122,13 @@ impl State {
             }
         }
         self.keys.notice = if self.keys.capture.is_some() || self.keys.dictation.is_some() {
-            "Could not unregister a shortcut. Quit Input Router to release it."
+            "Could not unregister a shortcut. Quit Catcher to release it."
         } else {
-            "Input Router shortcuts are off."
+            "Catcher shortcuts are off."
         }
         .into();
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     pub fn toggle_space(&mut self, capture: bool) {
         let Some(handle) = self.handle.as_ref() else {
             return;
@@ -145,10 +148,16 @@ impl State {
             }
             return;
         }
-        let chord = if capture { "alt+space" } else { "ctrl+space" };
+        let chord = if !capture {
+            "ctrl+space"
+        } else if cfg!(target_os = "linux") {
+            "super+space"
+        } else {
+            "alt+space"
+        };
         match handle.register_shortcut(chord.parse().unwrap(), move |s, tx| {
             if capture {
-                s.show_capture(tx);
+                s.quick(tx);
             } else {
                 s.dictate_global();
             }
@@ -165,11 +174,12 @@ impl State {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn executable() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     let exe = {
-        let bundled = exe.with_file_name("input-router-keys");
+        let bundled = exe.with_file_name("catcher-keys");
         if exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) {
             bundled
         } else {

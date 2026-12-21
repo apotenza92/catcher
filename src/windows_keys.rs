@@ -1,6 +1,6 @@
 //! Windows shortcut worker. Install a hook only for known desktop apps.
 // Check the foreground HWND again on every event, including during Alt-Tab.
-use input_router::{Action, Event, KeyCode, Modifier, Output, Router};
+use catcher::{Action, Event, KeyCode, Modifier, Output, Router};
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 };
 
 const WORK: &[&str] = &[
-    "input-router.exe",
+    "catcher.exe",
     "notepad.exe",
     "code.exe",
     "cursor.exe",
@@ -158,49 +158,26 @@ fn perform(a: Action) {
             );
         }
         Action::ToggleCaps => chord(VK_CAPITAL, &[]),
-        Action::PastePlain => chord(VK_V, &[VK_CONTROL, VK_SHIFT]),
-        Action::Desktop(_) | Action::NextDesktop | Action::PreviousDesktop => {
-            std::thread::spawn(move || {
-                let (Ok(n), Ok(current)) = (
-                    winvd::get_desktop_count(),
-                    winvd::get_current_desktop().and_then(|d| d.get_index()),
-                ) else {
-                    return;
-                };
-                if n == 0 {
-                    return;
-                }
-                let index = match a {
-                    Action::Desktop(d) => d as u32 - 1,
-                    Action::NextDesktop => (current + 1) % n,
-                    _ => (current + n - 1) % n,
-                };
-                if index < n {
-                    let _ = winvd::switch_desktop(index);
-                }
-            });
-        }
-        Action::Arrange => {}
     }
 }
+// Keep Escape inside the existing foreground and game safety checks.
+static RECORDING: AtomicBool = AtomicBool::new(false);
+
 struct Hook {
     hwnd: isize,
     router: Router,
     down: HashSet<u32>,
     clock: Instant,
-    spaces: bool,
     quick: bool,
     voice: bool,
     space_held: bool,
+    escape_held: bool,
 }
 thread_local! {static HOOK:RefCell<Option<Hook>>=const{RefCell::new(None)};}
 fn position(scan: u32) -> Option<char> {
     match scan {
         0x01 => Some('\x1b'),
-        2..=10 => Some((b'1' + scan as u8 - 2) as char),
         0x0e => Some('\x08'),
-        0x0f => Some('\t'),
-        0x29 => Some('`'),
         0x39 => Some(' '),
         0x10..=0x19 => Some(b"qwertyuiop"[scan as usize - 0x10] as char),
         0x1e..=0x28 => Some(b"asdfghjkl;'"[scan as usize - 0x1e] as char),
@@ -215,6 +192,22 @@ impl Hook {
         }
         let up = e.flags & LLKHF_UP != 0;
         let vk = e.vkCode as u16;
+        if vk == VK_ESCAPE {
+            if self.escape_held {
+                self.escape_held = !up;
+                return true;
+            }
+            if !up
+                && RECORDING.load(Ordering::Acquire)
+                && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+                    .into_iter()
+                    .any(held)
+            {
+                self.escape_held = true;
+                println!("cancel");
+                return true;
+            }
+        }
         if vk == VK_SPACE && self.space_held {
             self.space_held = !up;
             return true;
@@ -238,9 +231,6 @@ impl Hook {
                 return false;
             };
             if (ctrl || win || held(VK_MENU)) && !self.down.contains(&e.scanCode) {
-                return false;
-            }
-            if !self.spaces && (c.is_ascii_digit() || matches!(c, '\t' | '`')) {
                 return false;
             }
             if up {
@@ -277,7 +267,9 @@ unsafe extern "system" fn callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 pub fn run() {
     static STOP: AtomicBool = AtomicBool::new(false);
     std::thread::spawn(|| {
-        let _ = std::io::stdin().read_line(&mut String::new());
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            RECORDING.store(line == "recording", Ordering::Release);
+        }
         STOP.store(true, Ordering::Release);
     });
     let args = std::env::args().collect::<HashSet<_>>();
@@ -304,10 +296,10 @@ pub fn run() {
                             router: Router::default(),
                             down: HashSet::new(),
                             clock: Instant::now(),
-                            spaces: args.contains("--spaces"),
                             quick: args.contains("--quick"),
                             voice: args.contains("--voice"),
                             space_held: false,
+                            escape_held: false,
                         })
                     });
                     hook = unsafe {
@@ -350,11 +342,20 @@ pub fn target() -> isize {
         if GetGUIThreadInfo(0, &mut gui) == 0 || gui.hwndFocus.is_null() {
             return 0;
         }
+        let mut pid = 0;
+        GetWindowThreadProcessId(gui.hwndFocus, &mut pid);
+        if pid == std::process::id() {
+            return -1;
+        }
         let mut class = [0u16; 64];
         let n = GetClassNameW(gui.hwndFocus, class.as_mut_ptr(), 64);
-        if n <= 0
-            || !String::from_utf16_lossy(&class[..n as usize]).eq_ignore_ascii_case("edit")
-            || GetWindowLongW(gui.hwndFocus, GWL_STYLE) & 0x20 != 0
+        if n <= 0 {
+            return 0;
+        }
+        let name = String::from_utf16_lossy(&class[..n as usize]).to_ascii_lowercase();
+        if !(name=="edit" || name.starts_with("richedit"))
+            // ES_PASSWORD or ES_READONLY
+            || GetWindowLongW(gui.hwndFocus, GWL_STYLE) & 0x820 != 0
         {
             return 0;
         }
@@ -362,21 +363,49 @@ pub fn target() -> isize {
     }
 }
 #[cfg(feature = "speech")]
-pub fn insert(original: isize, text: &str) -> bool {
-    if original == 0 || target() != original || allowed(&games()) == 0 {
+pub fn insert(original: isize) -> bool {
+    if original == 0 || original == -1 || allowed(&games()) == 0 || target() != original {
         return false;
     }
-    let utf16 = text.encode_utf16().chain([0]).collect::<Vec<_>>();
-    // EM_REPLACESEL is synchronous. Keep the buffer live for the call.
+    // WM_PASTE stays scoped to the validated native control even during Alt-Tab.
     unsafe {
         SendMessageTimeoutW(
             original as HWND,
-            0x00c2,
-            1,
-            utf16.as_ptr() as isize,
+            WM_PASTE,
+            0,
+            0,
             SMTO_ABORTIFHUNG,
             300,
             null_mut(),
         ) != 0
     }
+}
+
+// Only short, whole-field dictations in the same supported native control.
+#[cfg(feature = "speech")]
+pub fn dictated_field(original: isize) -> Option<String> {
+    if original <= 0 || target() != original {
+        return None;
+    }
+    let mut buf = [0u16; 1066];
+    let mut len = 0;
+    // WM_GETTEXT is marshalled by Windows. Reject truncation and hung controls.
+    if unsafe {
+        SendMessageTimeoutW(
+            original as HWND,
+            WM_GETTEXT,
+            buf.len(),
+            buf.as_mut_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            150,
+            &mut len,
+        )
+    } == 0
+        || len == 0
+        || len >= buf.len() - 1
+        || target() != original
+    {
+        return None;
+    }
+    String::from_utf16(&buf[..len]).ok()
 }

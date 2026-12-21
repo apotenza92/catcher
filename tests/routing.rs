@@ -1,4 +1,4 @@
-use input_router::{Action, Event::*, Output, Platform::*, Router, binding};
+use catcher::{Action, Event::*, Output, Platform::*, Router, binding};
 use std::time::Duration;
 
 const NOW: Duration = Duration::ZERO;
@@ -15,6 +15,7 @@ fn physical_positions_match_across_platforms() {
     ] {
         assert_eq!(binding(Mac, key, false).unwrap().label(), mac);
         assert_eq!(binding(Windows, key, false).unwrap().label(), win);
+        assert_eq!(binding(Linux, key, false).unwrap().label(), win);
     }
 }
 
@@ -25,7 +26,7 @@ fn tap_but_not_hold_or_chord_sends_escape() {
     assert!(matches!(
         r.route(HyperUp, Duration::from_millis(90)),
         Output::Invoke(Action::Stroke {
-            key: input_router::KeyCode::Escape,
+            key: catcher::KeyCode::Escape,
             ..
         })
     ));
@@ -38,7 +39,7 @@ fn tap_but_not_hold_or_chord_sends_escape() {
 
 #[test]
 fn release_order_and_selection() {
-    for os in [Mac, Windows] {
+    for os in [Mac, Windows, Linux] {
         for key in "hjkluiop;'".chars() {
             for hyper_first in [false, true] {
                 let mut r = Router::default();
@@ -64,14 +65,26 @@ fn release_order_and_selection() {
 }
 
 #[test]
-fn one_shot_actions_never_repeat() {
-    for key in "123456789\t`v\x1b".chars() {
-        let mut r = Router::default();
-        r.route(HyperDown, NOW);
-        assert!(matches!(r.route(Down(key, false), NOW), Output::Invoke(_)));
-        assert_eq!(r.route(Repeat(key, false), NOW), Output::Consume);
-        assert_eq!(r.route(Up(key), NOW), Output::Consume);
+fn hyper_v_passes_through_without_pasting() {
+    for platform in [Mac, Windows, Linux] {
+        assert_eq!(binding(platform, 'v', false), None);
     }
+    let mut r = Router::default();
+    r.route(HyperDown, NOW);
+    for event in [Down('v', false), Repeat('v', false), Up('v')] {
+        assert_eq!(r.route(event, NOW), Output::Pass);
+    }
+    assert_eq!(r.route(HyperUp, NOW), Output::Consume);
+}
+
+#[test]
+fn toggle_caps_never_repeats() {
+    let key = '\x1b';
+    let mut r = Router::default();
+    r.route(HyperDown, NOW);
+    assert!(matches!(r.route(Down(key, false), NOW), Output::Invoke(_)));
+    assert_eq!(r.route(Repeat(key, false), NOW), Output::Consume);
+    assert_eq!(r.route(Up(key), NOW), Output::Consume);
 }
 
 #[test]
@@ -106,4 +119,14 @@ fn native_mac_rules_without_installing_event_taps() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"ok\n");
+}
+
+#[test]
+fn no_app_or_desktop_bindings() {
+    for platform in [Mac, Windows, Linux] {
+        for key in "123456789\t`asdqwert".chars() {
+            assert_eq!(binding(platform, key, false), None);
+        }
+        assert_eq!(binding(platform, 's', true), None);
+    }
 }
