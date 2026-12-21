@@ -33,7 +33,7 @@ codesign --force --identifier input-router-keys --timestamp=none --sign "$identi
 mkdir -p "$app/Contents/Resources"
 cp assets/net.icns "$app/Contents/Resources/"
 cp THIRD-PARTY.md "$app/Contents/Resources/"
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+version=$(cargo metadata --locked --format-version 1 --no-deps | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "catcher"))')
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

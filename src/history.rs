@@ -298,6 +298,7 @@ fn write_audio(file: &mut File, bytes: &mut u32, frames: &[f32]) -> io::Result<(
     file.write_all(&header)
 }
 
+type Entries = std::sync::Arc<[(String, String)]>;
 type Summary = (i64, String, String);
 
 #[derive(Default)]
@@ -318,7 +319,9 @@ pub struct Library {
     pub version: usize,
     pub active: Option<i64>,
     pub retrying: Option<i64>,
-    pub entries: Vec<(String, String)>,
+    // Reuse the journals already parsed for the six visible summaries.
+    page_cache: Vec<(i64, Entries, bool)>,
+    pub entries: Entries,
     pub words: Vec<(String, String)>,
     pub message: String,
     pub deleting: bool,
@@ -416,13 +419,22 @@ impl Library {
     }
     pub fn select(&mut self, id: i64, handle: Option<rune::AppHandle<crate::State>>) {
         self.selected = Some(id);
-        self.load(false, handle);
+        if let Some((_, entries, audio)) = self.page_cache.iter().find(|r| r.0 == id) {
+            self.load_ticket += 1;
+            self.loading = false;
+            self.deleting = false;
+            self.message.clear();
+            self.show(entries.clone(), *audio);
+        } else {
+            self.entries = Entries::default();
+            self.load(false, handle);
+        }
     }
     pub fn back(&mut self) {
         self.load_ticket += 1;
         self.loading = false;
         self.selected = None;
-        self.entries.clear();
+        self.entries = Entries::default();
         self.versions.clear();
         self.message.clear();
         self.deleting = false;
@@ -439,6 +451,8 @@ impl Library {
         let fetch = move || -> io::Result<_> {
             let root = dir()?;
             let events = |id| read(&root.join(format!("{id}.jsonl")));
+            let audio = |id| root.join(format!("{id}.wav")).is_file();
+            let mut cache = Vec::with_capacity(6);
             let page = if refresh {
                 let mut ids: Vec<i64> = fs::read_dir(&root)?
                     .flatten()
@@ -451,7 +465,9 @@ impl Library {
                     .skip(offset)
                     .take(6)
                     .map(|&id| {
-                        let (status, preview) = Self::describe(&events(id), active == Some(id));
+                        let entries = Entries::from(events(id));
+                        let (status, preview) = Self::describe(&entries, active == Some(id));
+                        cache.push((id, entries, audio(id)));
                         (id, status, preview)
                     })
                     .collect::<Vec<_>>();
@@ -459,45 +475,61 @@ impl Library {
             } else {
                 None
             };
-            let entries = selected.map(events).unwrap_or_default();
-            let audio = selected.is_some_and(|id| root.join(format!("{id}.wav")).is_file());
-            Ok((page, entries, audio))
+            let detail = selected.map(|id| {
+                cache
+                    .iter()
+                    .find(|r| r.0 == id)
+                    .map(|(_, rows, wav)| (rows.clone(), *wav))
+                    .unwrap_or_else(|| (Entries::from(events(id)), audio(id)))
+            });
+            Ok((page, cache, detail))
         };
         let apply = move |lib: &mut Self, result: io::Result<_>| {
             if lib.load_ticket != ticket {
                 return;
             }
             lib.loading = false;
-            let Ok((page, entries, audio)) = result else {
+            let Ok((page, cache, detail)) = result else {
                 lib.back();
                 lib.message = "History folder unavailable.".into();
                 return;
             };
             if let Some((ids, offset, summaries)) = page {
+                lib.page_cache = cache;
                 lib.ids = ids;
                 lib.offset = offset;
                 lib.summaries = summaries;
             }
-            lib.has_audio = audio;
-            lib.entries = entries;
-            lib.versions = text_versions(&lib.entries);
-            let needle = lib.query.text.trim().to_lowercase();
-            lib.version = lib
-                .versions
-                .iter()
-                .position(|&idx| {
-                    needle.is_empty() || lib.entries[idx].1.to_lowercase().contains(&needle)
-                })
-                .unwrap_or(0);
+            if let Some((entries, audio)) = detail {
+                lib.show(entries, audio);
+            }
         };
         if let Some(handle) = handle {
             thread::spawn(move || {
                 let result = fetch();
-                handle.update(move |s, _| apply(&mut s.library, result));
+                handle.update_urgent(move |s, tx| {
+                    if s.library.load_ticket == ticket && s.page == crate::Page::History {
+                        tx.settle();
+                    }
+                    apply(&mut s.library, result);
+                });
             });
         } else {
             apply(self, fetch());
         }
+    }
+    fn show(&mut self, entries: Entries, audio: bool) {
+        self.has_audio = audio;
+        self.entries = entries;
+        self.versions = text_versions(&self.entries);
+        let needle = self.query.text.trim().to_lowercase();
+        self.version = self
+            .versions
+            .iter()
+            .position(|&idx| {
+                needle.is_empty() || self.entries[idx].1.to_lowercase().contains(&needle)
+            })
+            .unwrap_or(0);
     }
     fn describe(events: &[(String, String)], active: bool) -> (String, String) {
         let status = if active {
@@ -536,7 +568,9 @@ impl Library {
             self.message = "Could not delete recording.".into();
             return;
         }
-        self.selected = None;
+        self.back();
+        self.page_cache.retain(|r| r.0 != id);
+        self.summaries.retain(|r| r.0 != id);
         self.refresh(handle);
     }
 }

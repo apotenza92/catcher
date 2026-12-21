@@ -62,10 +62,12 @@ pub(super) fn history_page(p: Paint, s: &State) -> El {
     if !lib.message.is_empty() {
         page = page.child(p.note(&lib.message));
     }
-    if lib.loading {
+    if lib.loading && lib.ids.is_empty() {
         return page.child(p.note("Loading history…"));
     }
-    if let Some(id) = lib.selected {
+    if let Some(id) = lib.selected
+        && (!lib.loading || !lib.entries.is_empty())
+    {
         let mut actions = row()
             .items_center()
             .gap(8.)
@@ -453,6 +455,15 @@ mod tests {
         assert!(learning::entries().is_empty());
         click(&mut rt, "History");
         click(&mut rt, "entry-0");
+        assert!(!rt.state.library.loading);
+        assert!(rt.settled(), "History must settle on the first frame");
+        let first = rt.find("copy-202").unwrap();
+        rt.frame(0.5);
+        assert_eq!(rt.find("copy-202"), Some(first));
+        let loaded = rt.state.library.entries.clone();
+        click(&mut rt, "back");
+        click(&mut rt, "entry-0");
+        assert!(std::sync::Arc::ptr_eq(&loaded, &rt.state.library.entries));
         assert!(rt.find("listen").is_some());
         assert!(rt.find("retranscribe").is_some());
         assert!(rt.find("copy-202").is_some());

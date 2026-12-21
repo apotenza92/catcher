@@ -124,7 +124,14 @@ impl Paint {
                 self.label(label)
                     .color(if primary { self.t.bg } else { self.t.text }),
             )
-            .on_press(handler)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                #[cfg(feature = "speech")]
+                if s.page == Page::History {
+                    tx.settle();
+                    tx.request_urgent_frame();
+                }
+                handler(s, tx);
+            })
     }
     fn segment(self, id: &str, selected: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
         el().key(id.to_owned())
