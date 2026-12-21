@@ -129,13 +129,50 @@ pub fn run(spec: AppSpec<super::State>) {
 }
 
 fn icon() -> TrayIcon {
-    let mac = cfg!(target_os = "macos");
-    let bytes: &[u8] = if mac {
-        include_bytes!("../assets/template.png")
-    } else {
-        include_bytes!("../assets/tray.png")
-    };
-    TrayIcon::from_png(bytes)
-        .expect("embedded butterfly net icon")
-        .template(mac)
+    let png = |bytes: &[u8]| TrayIcon::from_png(bytes).expect("embedded butterfly net icon");
+    #[cfg(target_os = "macos")]
+    {
+        png(include_bytes!("../assets/tray/template-44.png"))
+            .with_representation(png(include_bytes!("../assets/tray/template-22.png")))
+            .point_size(22., 22.)
+            .template(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut icon = png(include_bytes!("../assets/tray/24.png"));
+        for bytes in [
+            include_bytes!("../assets/tray/16.png").as_slice(),
+            include_bytes!("../assets/tray/20.png"),
+            include_bytes!("../assets/tray/22.png"),
+            include_bytes!("../assets/tray/32.png"),
+            include_bytes!("../assets/tray/40.png"),
+            include_bytes!("../assets/tray/48.png"),
+            include_bytes!("../assets/tray/64.png"),
+        ] {
+            icon = icon.with_representation(png(bytes));
+        }
+        icon
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tray_has_native_scale_variants() {
+        let icon = super::icon();
+        let mut sizes: Vec<_> = icon
+            .bitmaps()
+            .map(|bitmap| {
+                assert_eq!(bitmap.width, bitmap.height);
+                assert!(bitmap.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0));
+                bitmap.width
+            })
+            .collect();
+        sizes.sort_unstable();
+        assert_eq!(icon.template, cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(sizes, [22, 44]);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(sizes, [16, 20, 22, 24, 32, 40, 48, 64]);
+    }
 }

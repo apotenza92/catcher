@@ -17,7 +17,7 @@ bin="$HOME/.local/bin/catcher"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 install -Dm755 "$binary" "$bin"
 install -Dm644 assets/net.svg "$data/icons/hicolor/scalable/apps/com.apotenza.InputRouter.svg"
-for size in 16 22 24 32 48 64; do
+for size in 16 22 24 32 48 64 128 256 512; do
     install -Dm644 "assets/hicolor/$size.png" "$data/icons/hicolor/${size}x${size}/apps/com.apotenza.InputRouter.png"
 done
 install -Dm644 THIRD-PARTY.md "$data/Catcher/THIRD-PARTY.md"

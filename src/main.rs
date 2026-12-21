@@ -80,7 +80,7 @@ fn main() {
     #[cfg(windows)]
     rune::set_app_icon_resource(101);
     #[cfg(target_os = "linux")]
-    if let Err(error) = rune::set_app_icon(include_bytes!("../assets/net.png").as_slice()) {
+    if let Err(error) = rune::set_app_icon(include_bytes!("../assets/hicolor/256.png").as_slice()) {
         eprintln!("Could not set the window icon: {error}");
     }
     tray::run(AppSpec {

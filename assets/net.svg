@@ -1,10 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
-  <rect x="2" y="2" width="96" height="96" rx="23" fill="#19191b"/>
-  <g fill="none" stroke="#faf9f6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M36 55 C48 78 68 85 80 72 C92 59 82 37 70 24" stroke-width="4"/>
-    <path d="M48 56 Q57 69 68 77 M62 47 Q74 58 81 70 M47 69 Q68 65 80 41 M59 76 Q76 70 85 56" stroke-width="2.2"/>
-    <path d="M15 79 L37.03 56.97" stroke-width="6.5"/>
-    <ellipse cx="54" cy="40" rx="24" ry="11" transform="rotate(-45 54 40)" stroke-width="5" fill="#19191b"/>
+  <defs>
+    <linearGradient id="sky" x2=".38" y2="1">
+      <stop stop-color="#9482ff"/><stop offset=".55" stop-color="#5847e6"/><stop offset="1" stop-color="#31209c"/>
+    </linearGradient>
+    <linearGradient id="bag" x1=".1" y1=".2" x2=".8" y2=".9">
+      <stop stop-color="#1775cd"/><stop offset="1" stop-color="#20d2de"/>
+    </linearGradient>
+    <linearGradient id="wing" x2=".2" y2="1">
+      <stop stop-color="#fff48b"/><stop offset=".52" stop-color="#ffbc37"/><stop offset="1" stop-color="#ff624d"/>
+    </linearGradient>
+    <linearGradient id="grip" x2="0" y2="1">
+      <stop stop-color="#ffe06b"/><stop offset="1" stop-color="#ff7743"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="96" height="96" rx="23" fill="url(#sky)"/>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M37 57 C49 81 70 86 81 74 C93 61 82 37 71 23Z" fill="url(#bag)" stroke="#9ef8ff" stroke-width="3.4"/>
+    <path d="M48 55 Q57 69 68 79 M62 45 Q75 57 82 72 M47 71 Q68 65 81 40 M60 78 Q77 70 86 55" stroke="#acffff" stroke-width="2.4"/>
+    <path d="M16 78 37 57" stroke="url(#grip)" stroke-width="9"/>
+    <path d="M29 65 37 57" stroke="#fff6d2" stroke-width="8"/>
+    <path d="M25 63 31 69" stroke="#ff685c" stroke-width="3"/>
+    <ellipse cx="54" cy="40" rx="24" ry="11" transform="rotate(-45 54 40)" stroke="#fffdf4" stroke-width="5.8" fill="#393097"/>
+    <g transform="translate(25.5 29) rotate(-24)">
+      <path d="M0 0 C-17-23-21-1-10 2 C-17 10-5 16 0 4 C5 16 17 10 10 2 C21-1 17-23 0 0" fill="url(#wing)"/>
+      <path d="M0-1 Q-1-7-4-9 M0-1 Q1-7 4-9" stroke="#382078" stroke-width="1.5"/>
+      <path d="M0-1V6" stroke="#382078" stroke-width="3"/>
+    </g>
   </g>
-  <path fill="#faf9f6" d="M29 30 C17 16 10 31 22 34 C15 42 27 46 30 35 C39 40 43 29 35 29 C43 14 27 11 29 30Z"/>
+  <path fill="#fff69f" d="M48 10 Q49 15 54 16 Q49 17 48 22 Q47 17 42 16 Q47 15 48 10 M84 17 Q85 21 89 22 Q85 23 84 27 Q83 23 79 22 Q83 21 84 17 M39 77 Q40 82 45 83 Q40 84 39 89 Q38 84 33 83 Q38 82 39 77"/>
 </svg>
