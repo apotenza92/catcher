@@ -13,6 +13,14 @@ if args.contains("--grammar") { correctGrammar() }
 if args.contains("--insert") { exit(insertDictation()) }
 if args.contains("--capture") { exit(captureDraft()) }
 if args.contains("--test") {
+    let matches = AttachmentControls.matches
+    precondition(matches(["image.png"], ["image.png"], "hello", "hello \n\nimage.png ", 0))
+    precondition(matches(["image.webp"], ["image.png"], "hello", "hello", 1))
+    precondition(matches(["1797909595289_image.png"], ["image.png"], "hello", "hello", 2))
+    precondition(matches(["a.pdf","b.png"], ["b.png","a.pdf"], "", "\n", 1))
+    precondition(!matches(["image.png"], ["image.png","extra.png"], "hello", "hello", 0))
+    precondition(!matches(["a.png","a.png"], ["a.png","b.png"], "hello", "hello", 1))
+    precondition(!matches(["image.png"], ["image.png"], "hello", "edited", 2))
     precondition(HyperKey.output(for: 4, held: [])?.keyCode == 123)
     precondition(HyperKey.output(for: 34, held: [.maskShift])?.flags.contains(.maskCommand) == true)
     precondition(HyperKey.output(for: 34, held: [.maskShift])?.flags.contains(.maskShift) == true)

@@ -115,7 +115,6 @@ impl Submission {
     pub fn deliver(self, files: &[PathBuf]) -> (Result<(), String>, bool) {
         let result = launch(self.destination, &self.draft, files);
         let status = match &result {
-            Ok(()) if !files.is_empty() => "Opened for review",
             Ok(()) if cfg!(target_os = "macos") => "Sent",
             Ok(()) => "Copied",
             Err(_) if cfg!(target_os = "macos") => "Unconfirmed",

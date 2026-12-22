@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import ApplicationServices
 
-private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {return nil}
     return value
@@ -180,21 +180,59 @@ func captureDraft() -> Int32 {
         board.changeCount == initialChange && board.string(forType: .string) == expected
     }
     guard unchanged() else { return 1 }
-    // The destination owns the upload. Never press Send before the user can check it.
+    // A successful paste only starts the upload. Confirm the complete set before sending.
     func pasteFiles(_ pid: pid_t, _ field: AXUIElement) -> Int32 {
         guard files.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let active = editable(pid), CFEqual(field, active), unchanged() else { return 1 }
+        guard let prior = AttachmentControls.read(field, target: target), prior.names.isEmpty else { return 1 }
+        var names = files.map(\.lastPathComponent)
         board.clearContents()
         if files.count == 1, files[0].pathExtension.lowercased() == "png",
            let data = try? Data(contentsOf: files[0], options: .mappedIfSafe) {
+            names = ["image.png"]
             guard board.setData(data, forType: .png) else { return 1 }
         } else {
             guard board.writeObjects(files.map { $0 as NSURL }) else { return 1 }
         }
-        guard let current = editable(pid), CFEqual(field, current),
-              chord(kVK_ANSI_V, pid) else { return 1 }
-        return 0
+        let change = board.changeCount
+        func focused() -> Bool {
+            guard board.changeCount == change, let current = editable(pid) else { return false }
+            return CFEqual(field, current)
+        }
+        guard focused(), chord(kVK_ANSI_V, pid) else { return 1 }
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        var stableSince: TimeInterval?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            wait(0.08)
+            guard focused() else { return 1 }
+            guard let state = AttachmentControls.read(field, target: target),
+                  !state.busy, let button = state.send,
+                  let value = attribute(field, kAXValueAttribute) as? String,
+                  AttachmentControls.matches(state.names, expected: names, draft: draft,
+                                              value: value, target: target) else {
+                stableSince = nil
+                continue
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let start = stableSince else { stableSince = now; continue }
+            if now - start < 0.25 { continue }
+            guard focused(), attribute(field, kAXValueAttribute) as? String == value,
+                  attribute(button, kAXEnabledAttribute) as? Bool == true,
+                  AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return 1 }
+            // Never press twice, even if the destination is slow to acknowledge.
+            for _ in 0..<60 {
+                wait(0.05)
+                guard let active = editable(pid),
+                      let after = attribute(active, kAXValueAttribute) as? String,
+                      after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let controls = AttachmentControls.read(active, target: target),
+                      controls.names.isEmpty else { continue }
+                return 0
+            }
+            return 1
+        }
+        return 1
     }
     let bundle = bundles[target]
     let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
