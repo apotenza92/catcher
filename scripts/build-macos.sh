@@ -5,13 +5,22 @@ cd "$(dirname "$0")/.."
 identity=${CATCHER_SIGNING_IDENTITY:-${INPUT_ROUTER_SIGNING_IDENTITY:--}}
 manifest=$(mktemp)
 trap 'rm -f "$manifest"' EXIT
+name="Catcher Dev"
+id=com.apotenza.InputRouter.dev
+unset CATCHER_SPARKLE
+if [ "${1:-debug}" = stable ]; then
+    name=Catcher
+    id=com.apotenza.InputRouter
+    CATCHER_SPARKLE=$(scripts/sparkle.sh)
+    export CATCHER_SPARKLE
+fi
 case "${1:-debug}" in
     debug) profile=debug; cargo build --locked --message-format=json-render-diagnostics > "$manifest" ;;
-    release) profile=release; cargo build --locked --message-format=json-render-diagnostics --release > "$manifest" ;;
-    *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
+    stable|release) profile=release; cargo build --locked --message-format=json-render-diagnostics --release > "$manifest" ;;
+    *) echo "Usage: $0 [debug|release|stable]" >&2; exit 2 ;;
 esac
 dir="${CARGO_TARGET_DIR:-target}/$profile"
-app="$dir/Catcher.app"
+app="$dir/$name.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$dir/catcher" "$app/Contents/MacOS/catcher.new"
 mv "$app/Contents/MacOS/catcher.new" "$app/Contents/MacOS/catcher"
@@ -38,9 +47,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>com.apotenza.InputRouter</string>
+    <key>CFBundleIdentifier</key><string>$id</string>
     <key>CFBundleIconFile</key><string>net.icns</string>
-    <key>CFBundleName</key><string>Catcher</string>
+    <key>CFBundleName</key><string>$name</string>
     <key>CFBundleExecutable</key><string>catcher</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
@@ -51,6 +60,21 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+if [ "$name" = Catcher ]; then
+    plist="$app/Contents/Info.plist"
+    arch=$(lipo -archs "$dir/catcher")
+    case "$arch" in arm64) ;; x86_64) arch=x64 ;; *) exit 1 ;; esac
+    plutil -insert SUFeedURL -string "https://github.com/apotenza92/catcher/releases/latest/download/appcast-$arch.xml" "$plist"
+    plutil -insert SUPublicEDKey -string "$(cat release/sparkle.pub)" "$plist"
+    for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SURequireSignedFeed; do
+        plutil -insert "$key" -bool YES "$plist"
+    done
+    mkdir -p "$app/Contents/Frameworks"
+    framework="$app/Contents/Frameworks/Sparkle.framework"
+    rm -rf "$framework"
+    ditto "$CATCHER_SPARKLE/Sparkle.framework" "$framework"
+    cp "$CATCHER_SPARKLE/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
+fi
 codesign --force --timestamp=none --sign "$identity" "$app"
 codesign --verify --strict "$app"
 echo "$app"

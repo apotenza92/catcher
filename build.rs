@@ -1,5 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(catcher_dev)");
+    println!("cargo:rustc-check-cfg=cfg(sparkle)");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
         println!("cargo:rerun-if-changed=assets/net.ico");
         println!("cargo:rerun-if-changed=catcher.rc");
@@ -18,6 +20,35 @@ fn main() {
         "x86_64" => "x86_64",
         _ => panic!("Unsupported macOS target"),
     };
+    println!("cargo:rerun-if-env-changed=CATCHER_SPARKLE");
+    if let Some(path) = env::var_os("CATCHER_SPARKLE") {
+        let dir_path = PathBuf::from(path);
+        let updater = dir.join("updater.o");
+        assert!(
+            Command::new("xcrun")
+                .args([
+                    "clang",
+                    "-target",
+                    &format!("{arch}-apple-macosx14.4"),
+                    "-fobjc-arc",
+                    "-F"
+                ])
+                .arg(&dir_path)
+                .args(["-c", "native/macos/Updater.m", "-o"])
+                .arg(&updater)
+                .status()
+                .unwrap()
+                .success()
+        );
+        println!("cargo:rustc-cfg=sparkle");
+        println!("cargo:rustc-link-arg-bin=catcher={}", updater.display());
+        println!("cargo:rustc-link-arg-bin=catcher=-F{}", dir_path.display());
+        println!(
+            "cargo:rustc-link-arg-bin=catcher=-Wl,-framework,Sparkle,-rpath,@executable_path/../Frameworks"
+        );
+    } else {
+        println!("cargo:rustc-cfg=catcher_dev");
+    }
     let drop_object = dir.join("drop.o");
     assert!(
         Command::new("xcrun")

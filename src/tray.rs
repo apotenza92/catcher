@@ -1,7 +1,21 @@
 //! The tray owns the process lifetime. Closing the editor frees its GPU resources.
 use rune::{App, AppSpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
-const ID: &str = "com.apotenza.InputRouter";
+const ID: &str = if cfg!(catcher_dev) {
+    "com.apotenza.InputRouter.dev"
+} else {
+    "com.apotenza.InputRouter"
+};
+pub const NAME: &str = if cfg!(catcher_dev) {
+    "Catcher Dev"
+} else {
+    "Catcher"
+};
+
+#[cfg(sparkle)]
+unsafe extern "C" {
+    fn catcher_update(manual: bool);
+}
 
 pub fn run(spec: AppSpec<super::State>) {
     if rune::is_headless() {
@@ -32,6 +46,10 @@ pub fn run(spec: AppSpec<super::State>) {
     let initial = handle.clone();
     let mut app = app
         .init(move || {
+            #[cfg(sparkle)]
+            unsafe {
+                catcher_update(false)
+            };
             let state = super::State {
                 appearance: mode,
                 handle: Some(initial),
@@ -76,16 +94,18 @@ pub fn run(spec: AppSpec<super::State>) {
             }
         }
     });
-    let menu = TraySpec::new(ID, "Catcher", icon())
-        .tooltip("Catcher")
+    let menu = TraySpec::new(ID, NAME, icon())
+        .tooltip(NAME)
         .menu_on_primary_click(cfg!(target_os = "macos"))
         .menu(vec![
             TrayItem::action("capture", "Quick Capture"),
             TrayItem::action("voice", "Toggle Dictation"),
             TrayItem::action("open", "Settings…"),
+            #[cfg(sparkle)]
+            TrayItem::action("updates", "Check for Updates…"),
             TrayItem::action("pause", "Stop All Shortcuts"),
             TrayItem::Separator,
-            TrayItem::action("quit", "Quit Catcher"),
+            TrayItem::action("quit", format!("Quit {NAME}")),
         ]);
 
     let tray = Tray::new(menu, move |event| match event {
@@ -100,6 +120,8 @@ pub fn run(spec: AppSpec<super::State>) {
             });
             handle.open();
         }
+        #[cfg(sparkle)]
+        TrayEvent::Menu(id) if id == "updates" => unsafe { catcher_update(true) },
         TrayEvent::Menu(id) if id == "quit" => handle.quit(),
         _ => {}
     });

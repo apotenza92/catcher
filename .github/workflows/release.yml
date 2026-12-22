@@ -22,9 +22,9 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          gh release download "$GITHUB_REF_NAME" -D dist -p 'Catcher-*'
+          gh release download "$GITHUB_REF_NAME" -D dist -p 'Catcher-*' -p 'appcast-*.xml'
           cd dist
-          shasum -a 256 Catcher-* > sums
+          shasum -a 256 Catcher-* appcast-*.xml > sums
           diff -u "../release/$GITHUB_REF_NAME.sha256" sums
           unzip -tq "Catcher-$GITHUB_REF_NAME-windows-x64.zip"
           tar tzf "Catcher-$GITHUB_REF_NAME-linux-x64.tar.gz" | grep '^Catcher/catcher$'
@@ -33,6 +33,15 @@ jobs:
             app="$arch/Catcher.app"
             test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
             test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.apotenza.InputRouter
+            plist="$app/Contents/Info.plist"
+            test "$(plutil -extract SUPublicEDKey raw "$plist")" = "$(cat ../release/sparkle.pub)"
+            test "$(plutil -extract SUFeedURL raw "$plist")" = "https://github.com/apotenza92/catcher/releases/latest/download/appcast-$arch.xml"
+            for key in SURequireSignedFeed SUEnableAutomaticChecks SUAutomaticallyUpdate; do
+              test "$(plutil -extract "$key" raw "$plist")" = true
+            done
+            test -f "$app/Contents/Frameworks/Sparkle.framework/Sparkle"
+            grep -Fq "releases/download/$GITHUB_REF_NAME/Catcher-$GITHUB_REF_NAME-macos-$arch.zip" "appcast-$arch.xml"
+            grep -q 'sparkle-signatures:' "appcast-$arch.xml"
             for file in catcher catcher-keys; do
               bin="$app/Contents/MacOS/$file"
               test "$(lipo -archs "$bin")" = "${arch/x64/x86_64}"

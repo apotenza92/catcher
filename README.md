@@ -35,11 +35,17 @@ brew install --cask apotenza92/tap/catcher
 
 Already installed through Homebrew? Quit Catcher and run `brew upgrade --cask apotenza92/tap/catcher`. For manual installs, quit Catcher and replace the app or rerun the Linux installer. Keep your configuration folder to retain history, vocabulary and drafts.
 
+### Mac updates
+
+Starting with the next stable release, Catcher checks for updates through Sparkle and downloads and installs signed stable updates automatically. Use **Check for Updates…** in the menu bar to check manually. Versions 0.0.1 and 0.0.2 need one manual or Homebrew upgrade first.
+
+**Catcher Dev** is a separate local app without Sparkle. It keeps its own settings, drafts and recordings in `~/Library/Application Support/Catcher Dev`. Grant Accessibility and Microphone access separately. Run shortcuts in only one copy at a time.
+
 ## Build and run
 
 Install Rust with rustup, CMake and the platform build tools. Use Xcode Command Line Tools and Python 3 on macOS 14.4+, or Visual Studio C++ Build Tools with the Windows SDK on Windows 11.
 
-- On Mac run `./scripts/build-macos.sh release`, then open `target/release/Catcher.app`. The script signs locally and adds no login item.
+- On Mac run `./scripts/build-macos.sh release`, then open `target/release/Catcher Dev.app`. The script signs locally and adds no login item. Set `CATCHER_SIGNING_IDENTITY` to an Apple Development identity to keep permissions across rebuilds. Only the [stable packaging process](release/README.md) uses `scripts/build-macos.sh stable`.
 - On Windows run `cargo run --locked`. The Windows adapter is experimental.
 - The butterfly net icon opens the menu on Mac. On Windows click to capture or right-click for the menu. Close the window to keep the app running. **Stop All Shortcuts** releases Catcher's bindings and cancels recording. Quit exits the app.
 

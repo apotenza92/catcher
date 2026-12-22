@@ -13,6 +13,13 @@ pub fn dark(mode: ColorScheme, system_dark: bool) -> bool {
 
 // Reuse existing profiles in place so history, drafts and models stay together.
 pub(crate) fn profile(base: PathBuf) -> PathBuf {
+    if cfg!(catcher_dev) {
+        return base.join("Catcher Dev");
+    }
+    stable_profile(base)
+}
+
+fn stable_profile(base: PathBuf) -> PathBuf {
     let legacy = base.join("Input Router");
     if legacy.is_dir() {
         legacy
@@ -60,10 +67,12 @@ mod tests {
     fn new_profiles_use_catcher_and_existing_profiles_stay_put() {
         let base = std::env::temp_dir().join(format!("catcher-profile-{}", std::process::id()));
         fs::create_dir(&base).unwrap();
-        assert_eq!(profile(base.clone()), base.join("Catcher"));
+        assert_eq!(stable_profile(base.clone()), base.join("Catcher"));
         let old = base.join("Input Router");
         fs::create_dir(&old).unwrap();
-        assert_eq!(profile(base.clone()), old);
+        #[cfg(catcher_dev)]
+        assert_eq!(profile(base.clone()), base.join("Catcher Dev"));
+        assert_eq!(stable_profile(base.clone()), old);
         fs::remove_dir(old).unwrap();
         fs::remove_dir(base).unwrap();
     }

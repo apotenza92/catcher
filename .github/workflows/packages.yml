@@ -33,7 +33,10 @@ jobs:
           cp README.md THIRD-PARTY.md Catcher/
           case "$RUNNER_OS" in
             macOS)
-              scripts/build-macos.sh release
+              export CATCHER_SPARKLE="$(scripts/sparkle.sh)"
+              DYLD_FRAMEWORK_PATH="$CATCHER_SPARKLE" cargo test --locked --release
+              scripts/build-macos.sh stable
+              codesign --verify --strict --deep target/release/Catcher.app
               ditto -c -k --keepParent target/release/Catcher.app dist/${{ matrix.platform }}.zip
               ;;
             Windows)

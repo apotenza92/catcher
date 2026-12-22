@@ -827,7 +827,7 @@ mod tests {
         } else {
             root.clone()
         };
-        let folder = base.join("Catcher/History");
+        let folder = crate::appearance::profile(base).join("History");
         let events = read(&folder.join(format!("{id}.jsonl")));
         assert_eq!(
             Library::describe(&events, false),

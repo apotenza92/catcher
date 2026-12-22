@@ -100,6 +100,6 @@ fn main() {
             ("keyboard", |s| s.page = Page::Keyboard),
         ],
         min_size: Some((710., 540.)),
-        ..AppSpec::new("Catcher", (790., 580.), State::default, ui::view)
+        ..AppSpec::new(tray::NAME, (790., 580.), State::default, ui::view)
     });
 }
