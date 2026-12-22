@@ -114,7 +114,12 @@ pub fn cleanup_test_files() {
 }
 
 pub const SIDE: u32 = 56;
-pub fn preview(path: &Path) -> Option<rune::Shape> {
+pub struct Preview {
+    pub shape: rune::Shape,
+    pub width: f32,
+    pub height: f32,
+}
+pub fn preview(path: &Path) -> Option<Preview> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")
         || path.metadata().ok()?.len() > 32 * 1024 * 1024
@@ -126,5 +131,9 @@ pub fn preview(path: &Path) -> Option<rune::Shape> {
         .with_max_source_pixels(32_000_000)
         .with_first_frame_only(true);
     let (w, h, rgba) = rune::image::raster_rgba_contain(&bytes, SIDE, SIDE, limits).ok()?;
-    crate::app_icons::bitmap(w, h, &rgba, SIDE)
+    Some(Preview {
+        shape: crate::app_icons::bitmap(w, h, &rgba, SIDE)?,
+        width: w as f32,
+        height: h as f32,
+    })
 }

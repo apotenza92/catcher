@@ -35,7 +35,7 @@ struct Panel {
     draft: TextEdit,
     files: Vec<std::path::PathBuf>,
     hovered_file: Option<usize>,
-    previews: std::collections::HashMap<std::path::PathBuf, rune::Shape>,
+    previews: std::collections::HashMap<std::path::PathBuf, attachments::Preview>,
     #[cfg(feature = "speech")]
     autosave: history::Draft,
     target: usize,
@@ -752,22 +752,32 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
             .scroll_x_wheel(true);
         for (i, path) in p.files.iter().enumerate() {
             let name = attachments::name(path);
-            let preview = if let Some(image) = p.previews.get(path) {
+            let (preview, width, left, top) = if let Some(image) = p.previews.get(path) {
                 let side = attachments::SIDE as f32;
-                rune::canvas(image.clone()).size(side, side)
+                // Anchor to the painted image, excluding any letterboxing.
+                let right = (side + image.width) / 2.;
+                let top = (64. - image.height) / 2.;
+                (
+                    rune::canvas(image.shape.clone()).size(side, side),
+                    side,
+                    right - 13.,
+                    (top - 6.).max(0.),
+                )
             } else {
-                label(&name, fg)
+                let width = (name.chars().count() as f32 * 8. + 8.).clamp(60., 280.);
+                (label(&name, fg), width, width - 12., 5.)
             };
-            let width = if p.previews.contains_key(path) {
-                attachments::SIDE as f32
+            let (circle, mark) = if p.hovered_file != Some(i) {
+                (Color::TRANSPARENT, Color::TRANSPARENT)
+            } else if dark {
+                (Color::BLACK, Color::WHITE)
             } else {
-                (name.chars().count() as f32 * 8. + 8.).clamp(60., 280.)
+                (Color::WHITE, Color::BLACK)
             };
-            let hovered = p.hovered_file == Some(i);
             let card = row()
                 .key(format!("attachment-{i}"))
                 .label(name.clone())
-                .size(width + 20., 64.)
+                .size(width + 8., 64.)
                 .on_hover_change(move |p: &mut Panel, inside, tx| {
                     tx.instant();
                     tx.request_urgent_frame();
@@ -782,15 +792,24 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                     el().key(format!("remove-{i}"))
                         .role("button")
                         .label(format!("Remove {name}"))
+                        .absolute(left, top)
                         .size(20., 20.)
+                        .radius(10.)
+                        .fill(circle)
+                        .border(
+                            1.,
+                            if p.hovered_file == Some(i) {
+                                fg.alpha(0.16)
+                            } else {
+                                Color::TRANSPARENT
+                            },
+                        )
                         .center()
-                        .child(text("×").font(TextStyle::new(18., 550.)).color(if hovered {
-                            fg
-                        } else {
-                            Color::TRANSPARENT
-                        }))
+                        .child(text("×").font(TextStyle::new(17., 600.)).color(mark))
                         .on_press(move |p: &mut Panel, tx: &mut Tx| {
                             if i < p.files.len() {
+                                tx.settle();
+                                tx.request_urgent_frame();
                                 p.files.remove(i);
                                 p.hovered_file = None;
                                 p.save_files();
@@ -1074,7 +1093,8 @@ mod tests {
                 rt.frame(0.02);
                 rt.pointer_down(rx, ry);
                 rt.pointer_up(rx, ry);
-                rt.frame(0.02);
+                rt.frame(0.);
+                assert!(rt.find(&format!("attachment-{remaining}")).is_none());
                 assert_eq!(rt.state.files.len(), remaining);
                 rt.pointer_move(2., 2.);
                 rt.frame(0.02);
