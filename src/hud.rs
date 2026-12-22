@@ -763,7 +763,8 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
             } else {
                 (name.chars().count() as f32 * 8. + 8.).clamp(60., 280.)
             };
-            let mut card = el()
+            let hovered = p.hovered_file == Some(i);
+            let card = row()
                 .key(format!("attachment-{i}"))
                 .label(name.clone())
                 .size(width + 20., 64.)
@@ -776,24 +777,18 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                         p.hovered_file = None;
                     }
                 })
+                .child(el().size(width, 64.).center().child(preview))
                 .child(
-                    el().absolute(0., 0.)
-                        .size(width, 64.)
-                        .center()
-                        .child(preview),
-                );
-            if p.hovered_file == Some(i) {
-                let cross = rune::Shape::new()
-                    .line([2., 2.], [10., 10.], 1.6, rune::LineCap::Round, fg)
-                    .line([10., 2.], [2., 10.], 1.6, rune::LineCap::Round, fg);
-                card = card.child(
                     el().key(format!("remove-{i}"))
                         .role("button")
                         .label(format!("Remove {name}"))
-                        .absolute(width, 0.)
                         .size(20., 20.)
                         .center()
-                        .child(rune::canvas(cross).size(12., 12.))
+                        .child(text("×").font(TextStyle::new(18., 550.)).color(if hovered {
+                            fg
+                        } else {
+                            Color::TRANSPARENT
+                        }))
                         .on_press(move |p: &mut Panel, tx: &mut Tx| {
                             if i < p.files.len() {
                                 p.files.remove(i);
@@ -803,7 +798,6 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                             tx.focus("entry", true);
                         }),
                 );
-            }
             strip = strip.child(card);
         }
         panel = panel.child(strip);
@@ -1073,6 +1067,7 @@ mod tests {
                 let (x, y) = rt.find("attachment-0").unwrap();
                 rt.pointer_move(x, y);
                 rt.frame(0.);
+                assert_eq!(rt.state.hovered_file, Some(0));
                 let (rx, ry) = rt.find("remove-0").unwrap();
                 assert!(rx > x && ry < y);
                 rt.pointer_move(rx, ry);
@@ -1083,7 +1078,7 @@ mod tests {
                 assert_eq!(rt.state.files.len(), remaining);
                 rt.pointer_move(2., 2.);
                 rt.frame(0.02);
-                assert!(rt.find("remove-0").is_none());
+                assert!(rt.state.hovered_file.is_none());
             }
             assert!(attachments::restore().is_empty());
             attachments::cleanup_test_files();
