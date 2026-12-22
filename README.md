@@ -51,21 +51,23 @@ Drag the dots to move either HUD. While dragging, the HUD snaps near the midpoin
 
 ## Quick Capture
 
-Choose from T3 Code, ChatGPT and Claude. These are supported destinations, including ones you may not have installed.
+Development builds offer T3 Code, ChatGPT, Claude and Hermes Agent, in that order. Destinations appear even if the apps are not installed.
 
 Click an app below the prompt, press Tab to move forward or use Shift + Tab or backtick to move back. When the apps overflow, scroll sideways or use the mouse wheel over the row.
 
 Dictation plays the system alert when recording starts and stops, including cancellation. Writing stays silent. macOS uses the system alert, Windows uses Default Beep, and Linux uses the desktop sound theme’s system bell via `canberra-gtk-play`. Without that utility or an enabled sound event, Linux stays silent.
 
-Command + 1–3 on Mac or Alt + 1–3 on Windows and Linux picks an app directly in the order above. Command + P or Alt + P in the typing HUD resets it to bottom centre. Windows also accepts Ctrl for these shortcuts. These keys are local to Quick Capture.
+Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app directly in the order above. Command + P or Alt + P in the typing HUD resets it to bottom centre. Windows also accepts Ctrl for these shortcuts. These keys are local to Quick Capture.
 
-On macOS, **Send** copies the draft and requests a new chat in the destination. T3 Code uses its New Thread Without Project shortcut. The helper checks for an empty composer, pastes once and submits only after reading back the matching prompt in the same focused field. Check the conversation before retrying an unconfirmed send. On Windows and Linux, **Copy & open** leaves pasting to you. Command + Return or Ctrl + Enter performs the same action. Switching apps keeps the draft in memory.
+**Send** (Enter) requests a new conversation in T3 Code, ChatGPT or Claude. T3 Code uses New Thread Without Project. Hermes uses its current chat and never opens a new one. To limit Hermes to a named zone, put its exact name on one line in a file called `hermes-zone` beside Catcher’s `appearance` file. Leave that zone selected and the composer empty.
+
+Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If you see **Check destination**, inspect the conversation before retrying. An app may have sent the message without exposing the confirmation to Catcher. English control labels are required. The 0.0.2 release still uses Copy & open on Windows and Linux.
 
 ### Attachments (development builds)
 
 Paste a screenshot or copied files into the prompt, or drag files onto Quick Capture. Previews appear above the prompt. Scroll sideways through the row and hover over a preview to reveal its × button. Escape keeps the draft. Catcher remembers file paths and stores pasted images locally in `Attachments`. Keep the originals in place. On startup, Catcher clears pasted images older than a day unless they belong to the current draft. History stores prompt text, not file contents.
 
-On Mac, **Send** pastes the text and attachments into a new conversation in T3 Code, ChatGPT or Claude. Catcher waits up to 30 seconds for matching attachment names and an enabled send button. Keep the composer focused until it sends. If the app rejects a file or Catcher cannot confirm the handoff, check the destination before retrying. Some apps require text with an attachment. On Windows and Linux, **Copy & open** puts text and files on the clipboard together. Some apps paste only one format at a time.
+Catcher pastes the prompt first, then the attachments. It waits up to 30 seconds for matching file names and an enabled send button. The destination app determines which file types it accepts. Some apps require text with an attachment.
 
 ## Local dictation
 
@@ -108,12 +110,12 @@ To reset learned corrections, quit Catcher and remove `learned.json` from the ap
 On Ubuntu, install Rust with rustup and the development and desktop dependencies below. Run the installer as your desktop user.
 
 ```sh
-sudo apt install build-essential pkg-config cmake clang libasound2-dev libpulse-dev curl libglib2.0-bin python3-gi gir1.2-atspi-2.0 xdotool wtype xdg-utils libgtk-3-bin
+sudo apt install build-essential pkg-config cmake clang libasound2-dev libpulse-dev curl libglib2.0-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-4.0 xdotool wtype wl-clipboard xdg-utils libgtk-3-bin
 scripts/install-linux.sh
 ~/.local/bin/catcher --quick --voice
 ```
 
-The app starts with Settings visible so desktops without a tray can still reach it. The launch flags register Super + Space and Ctrl + Space for this session. Release conflicting input source shortcuts first. X11 uses xdotool for paste. Wayland requires compositor support for global shortcuts and wtype. Where AT-SPI cannot confirm the same editable field or synthetic input is unavailable, paste manually from the clipboard. ChatGPT and Claude fall back to the browser if their desktop entries are unavailable.
+The app starts with Settings visible so desktops without a tray can still reach it. The launch flags register Super + Space and Ctrl + Space for this session. Release conflicting input source shortcuts first. X11 uses xdotool for paste. Wayland requires compositor support for global shortcuts and wtype. Where AT-SPI cannot confirm the same editable field or synthetic input is unavailable, paste manually from the clipboard. ChatGPT and Claude fall back to the browser if their desktop entries are unavailable. Automatic submission needs the browser to expose the destination URL and composer through accessibility.
 
 For Caps Lock movement, review `native/linux/catcher.conf` and install it separately with keyd if desired. This system-wide profile stays active independently of the app, including in games. The installer leaves keyboard configuration untouched.
 

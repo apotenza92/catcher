@@ -1155,7 +1155,7 @@ mod tests {
             assert!(attachments::restore().is_empty());
             attachments::cleanup_test_files();
             rt.update(move |p, _| p.draft = TextEdit::new(&original));
-            assert_eq!(capture::APPS, ["T3 Code", "ChatGPT", "Claude"]);
+            assert_eq!(capture::APPS, ["T3 Code", "ChatGPT", "Claude", "Hermes"]);
             assert!(rt.find("project").is_none());
             press(&mut rt, Key::Command('1'), primary);
             for (i, name) in capture::APPS.iter().enumerate() {
@@ -1172,7 +1172,7 @@ mod tests {
             }
             press(&mut rt, Key::Command('1'), primary);
             press(&mut rt, Key::Text("`".into()), Mods::NONE);
-            assert_eq!(rt.state.target, 2);
+            assert_eq!(rt.state.target, 3);
             press(&mut rt, Key::Tab, Mods::NONE);
             assert_eq!(rt.state.target, 0);
             press(&mut rt, Key::Command('k'), primary);
@@ -1189,7 +1189,7 @@ mod tests {
                     .rect
             };
             let pill = rect("app-pill");
-            let last = rect("Claude");
+            let last = rect("Hermes");
             assert!((pill[0] + pill[2] - last[0] - last[2] - 2.).abs() < 1.);
             assert!(pill[0] + pill[2] < rect("send")[0]);
             for name in capture::APPS {
@@ -1206,7 +1206,7 @@ mod tests {
                     ..Mods::NONE
                 },
             );
-            assert_eq!(rt.state.target, 2);
+            assert_eq!(rt.state.target, 3);
             press(&mut rt, Key::Tab, Mods::NONE);
             for key in [Key::Tab, Key::Escape] {
                 rt.key(KeyEvent {

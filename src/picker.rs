@@ -87,7 +87,7 @@ pub fn strip<S: Host>(selected: usize, fg: Color) -> El {
                 .radius(5.)
                 .fill(label.alpha(0.10))
                 .child(
-                    text(["T3", "G", "C"][i])
+                    text(["T3", "G", "C", "H"][i])
                         .font(TextStyle::new(10., 650.))
                         .color(label),
                 )
@@ -95,13 +95,13 @@ pub fn strip<S: Host>(selected: usize, fg: Color) -> El {
         apps = apps.child(
             row()
                 .key(name)
-                .gap(4.)
+                .gap(3.)
                 .items_center()
                 .child(icon)
                 .label(name)
                 .role("button")
                 .h(24.)
-                .px(6.)
+                .px(4.)
                 .radius(12.)
                 .center()
                 .fill(if active {

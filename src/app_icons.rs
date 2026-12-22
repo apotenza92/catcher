@@ -78,6 +78,7 @@ fn locations() -> Locations {
             &["T3 Code.app", "T3 Code (Nightly).app"],
             &["ChatGPT.app", "Codex.app"],
             &["Claude.app"],
+            &["Hermes Agent.app", "Hermes.app"],
         ],
     )
 }
@@ -100,6 +101,11 @@ fn locations() -> Locations {
             &["t3-code.desktop", "t3-code-nightly.desktop"],
             &["chatgpt.desktop"],
             &["claude-desktop.desktop", "claude.desktop"],
+            &[
+                "hermes-agent.desktop",
+                "hermes.desktop",
+                "com.nousresearch.hermes-bundled.desktop",
+            ],
         ],
     )
 }
@@ -119,16 +125,21 @@ fn locations() -> Locations {
                 "T3 Code/T3 Code.exe",
                 "T3 Code (Nightly)/T3 Code (Nightly).exe",
                 "t3-code/T3 Code.exe",
+                "t3code/T3 Code (Nightly).exe",
             ],
             &["ChatGPT/ChatGPT.exe", "OpenAI/ChatGPT.exe"],
             &["Claude/Claude.exe"],
+            &[
+                "Hermes Agent/Hermes Agent.exe",
+                "hermes-agent/Hermes Agent.exe",
+            ],
         ],
     )
 }
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
-#[ignore = "Requires all three desktop applications"]
+#[ignore = "Requires all four desktop applications"]
 fn installed_icons() {
     load();
     for (i, name) in crate::capture::APPS.iter().enumerate() {

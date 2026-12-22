@@ -15,6 +15,7 @@ if args.contains("--capture") { exit(captureDraft()) }
 if args.contains("--test") {
     let matches = AttachmentControls.matches
     precondition(matches(["image.png"], ["image.png"], "hello", "hello \n\nimage.png ", 0))
+    precondition(matches(["image_4e93f1.png"], ["image.png"], "hello", "hello\n", 3))
     precondition(matches(["image.webp"], ["image.png"], "hello", "hello", 1))
     precondition(matches(["1797909595289_image.png"], ["image.png"], "hello", "hello", 2))
     precondition(matches(["a.pdf","b.png"], ["b.png","a.pdf"], "", "\n", 1))

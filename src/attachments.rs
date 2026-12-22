@@ -82,7 +82,7 @@ pub fn name(path: &Path) -> String {
 }
 
 pub fn clipboard(draft: &str, files: &[PathBuf]) -> ClipboardContent {
-    let content = ClipboardContent::new(if draft.is_empty() && !files.is_empty() {
+    ClipboardContent::new(if draft.is_empty() && !files.is_empty() {
         files[0]
             .file_name()
             .unwrap_or_default()
@@ -90,22 +90,7 @@ pub fn clipboard(draft: &str, files: &[PathBuf]) -> ClipboardContent {
             .into_owned()
     } else {
         draft.into()
-    });
-    #[cfg(not(target_os = "macos"))]
-    if !files.is_empty() {
-        let mut content = content.with_files(files.iter().cloned());
-        if let [file] = files
-            && file
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-            && file.metadata().is_ok_and(|m| m.len() <= 16 * 1024 * 1024)
-            && let Some(image) = fs::read(file).ok().and_then(rune::ClipboardImage::from_png)
-        {
-            content = content.with_image(image);
-        }
-        return content;
-    }
-    content
+    })
 }
 
 #[cfg(test)]

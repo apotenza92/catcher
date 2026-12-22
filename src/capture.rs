@@ -1,37 +1,89 @@
 use std::{path::PathBuf, process::Command};
 
-pub const APPS: [&str; 3] = ["T3 Code", "ChatGPT", "Claude"];
+pub const APPS: [&str; 4] = ["T3 Code", "ChatGPT", "Claude", "Hermes"];
 
-pub const ACTION: &str = if cfg!(target_os = "macos") {
-    "Send"
-} else {
-    "Copy & open"
-};
+pub const ACTION: &str = "Send";
 
-#[cfg(windows)]
-pub(crate) fn launch(target: usize, _draft: &str, _files: &[PathBuf]) -> Result<(), String> {
-    let mut cmd = Command::new("powershell.exe");
-    let name = APPS[target];
-    cmd.args(["-NoProfile","-NonInteractive","-Command"]).arg(format!("$a = Get-StartApps | Where-Object {{ $_.Name -eq '{name}' -or $_.Name -eq '{name} (Nightly)' }} | Select-Object -First 1; if (!$a) {{ exit 1 }}; Start-Process explorer.exe ('shell:AppsFolder\\' + $a.AppID)"));
-    {
+// Optional per-installation pin. Keep personal zone names out of the public build.
+fn set_zone(cmd: &mut Command, target: usize) -> Result<(), String> {
+    cmd.env_remove("CATCHER_HERMES_ZONE");
+    if target == 3 {
+        let path = crate::appearance::path()
+            .map_err(|e| e.to_string())?
+            .with_file_name("hermes-zone");
+        if path.try_exists().map_err(|e| e.to_string())? {
+            let zone = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            if zone.trim().is_empty() {
+                return Err("Empty Hermes zone".into());
+            }
+            cmd.env("CATCHER_HERMES_ZONE", zone.trim());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), String> {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let request = serde_json::to_vec(&serde_json::json!({
+        "target":target, "draft":draft, "files":files
+    }))
+    .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let mut cmd = {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            include_str!("../native/windows/capture.ps1"),
+        ])
+        .creation_flags(0x08000000);
+        cmd
+    };
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut cmd = Command::new("/usr/bin/python3");
+        cmd.args(["-I", "-c", include_str!("../native/linux/capture.py")]);
+        cmd
+    };
+    set_zone(&mut cmd, target)?;
+    // Drafts and file paths never appear in the command line.
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let written = child.stdin.take().unwrap().write_all(&request);
+    let deadline = Instant::now() + Duration::from_secs(75);
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if written.is_ok() && status.success() {
+                return Ok(());
+            }
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    let status = cmd.status().map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Could not open {}. The draft is on the clipboard.",
-            APPS[target]
-        ))
-    }
+    Err(format!("Check {} before retrying.", APPS[target]))
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), String> {
     use std::{io::Write, process::Stdio};
-    let mut child = Command::new(crate::keyboard::executable().map_err(|_| "Missing helper")?)
+    let mut cmd = Command::new(crate::keyboard::executable().map_err(|_| "Missing helper")?);
+    set_zone(&mut cmd, target)?;
+    let mut child = cmd
         .arg("--capture")
         .args(files)
         .arg(target.to_string())
@@ -48,35 +100,6 @@ pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<()
             APPS[target]
         ))
     }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn launch(target: usize, _draft: &str, _files: &[PathBuf]) -> Result<(), String> {
-    let commands: &[&str] = match target {
-        0 => &["t3-code", "t3-code-nightly"],
-        1 => &["chatgpt"],
-        2 => &["claude-desktop"],
-        _ => return Err("Unknown destination".into()),
-    };
-    for name in commands {
-        if Command::new("gtk-launch")
-            .arg(name)
-            .status()
-            .is_ok_and(|s| s.success())
-        {
-            return Ok(());
-        }
-    }
-    let url = match target {
-        1 => "https://chatgpt.com/",
-        2 => "https://claude.ai/new",
-        _ => return Err("Install T3 Code to open it. Draft copied.".into()),
-    };
-    Command::new("xdg-open")
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 // Both the HUD and editor take one snapshot per explicit submission.
@@ -114,11 +137,10 @@ impl Submission {
     }
     pub fn deliver(self, files: &[PathBuf]) -> (Result<(), String>, bool) {
         let result = launch(self.destination, &self.draft, files);
-        let status = match &result {
-            Ok(()) if cfg!(target_os = "macos") => "Sent",
-            Ok(()) => "Copied",
-            Err(_) if cfg!(target_os = "macos") => "Unconfirmed",
-            Err(_) => "Open failed",
+        let status = if result.is_ok() {
+            "Sent"
+        } else {
+            "Unconfirmed"
         };
         (result, self.finish(status))
     }

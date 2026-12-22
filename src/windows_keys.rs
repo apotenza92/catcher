@@ -26,6 +26,8 @@ const WORK: &[&str] = &[
     "chatgpt.exe",
     "codex.exe",
     "claude.exe",
+    "hermes agent.exe",
+    "hermes-agent.exe",
     "windowsterminal.exe",
     "slack.exe",
     "teams.exe",

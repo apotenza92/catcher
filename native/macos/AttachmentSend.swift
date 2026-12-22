@@ -10,7 +10,7 @@ struct AttachmentControls {
 
     static func read(_ field: AXUIElement, target: Int) -> Self? {
         var root = field
-        for _ in 0..<[4, 1, 4][target] {
+        for _ in 0..<[4, 1, 4, 3][target] {
             guard let parent = attribute(root, kAXParentAttribute) else { return nil }
             root = parent as! AXUIElement
         }
@@ -26,7 +26,7 @@ struct AttachmentControls {
             if role == kAXButtonRole {
                 let name = attribute(node, kAXDescriptionAttribute) as? String ?? ""
                 if name.hasPrefix("Remove ") { result.names.append(String(name.dropFirst(7))) }
-                if name == ["Submit message", "Send", "Send message"][target],
+                if name == ["Submit message", "Send", "Send message", "Send"][target],
                    attribute(node, kAXEnabledAttribute) as? Bool == true {
                     if result.send != nil { result.busy = true }
                     result.send = node
@@ -50,6 +50,9 @@ struct AttachmentControls {
             guard let index = pending.firstIndex(where: { file in
                 if name == file || plain == file { return true }
                 let stem = (file as NSString).deletingPathExtension
+                if target == 3 && file == "image.png" {
+                    return name.range(of: #"^image_[a-f0-9]{6}\.png$"#, options: .regularExpression) != nil
+                }
                 return target == 1 && ["png","jpg","jpeg"].contains((file as NSString).pathExtension.lowercased())
                     && plain == stem + ".webp"
             }) else { return false }

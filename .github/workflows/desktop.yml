@@ -16,7 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev cmake libglib2.0-bin
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev cmake libglib2.0-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 gir1.2-gtk-4.0 xdotool x11-utils xvfb xauth dbus-x11 at-spi2-core xfwm4
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/capture/windows.ps1
+      - if: runner.os == 'Linux'
+        run: bash tests/capture/linux.sh
       - run: cargo test --locked
       - if: runner.os == 'macOS'
         run: |

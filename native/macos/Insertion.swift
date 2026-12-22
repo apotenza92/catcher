@@ -169,10 +169,14 @@ private func nearbySend(_ field: AXUIElement) -> AXUIElement? {
 
 func captureDraft() -> Int32 {
     let files = CommandLine.arguments.dropFirst(2).dropLast().map { URL(fileURLWithPath: $0) }
-    let bundles = ["com.t3tools.t3code", "com.openai.codex", "com.anthropic.claudefordesktop"]
+    let bundles = ["com.t3tools.t3code", "com.openai.codex", "com.anthropic.claudefordesktop", "com.nousresearch.hermes-bundled"]
     guard let target = Int(CommandLine.arguments.last ?? ""), bundles.indices.contains(target),
           let draft = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
           !draft.isEmpty || !files.isEmpty, AXIsProcessTrusted() else { return 1 }
+    var mainTab: AXUIElement?
+    func destinationSelected() -> Bool {
+        target != 3 || mainTab.map(hermesSelected) == true
+    }
     let expected = draft.isEmpty ? files[0].lastPathComponent : draft
     let board = NSPasteboard.general
     let initialChange = board.changeCount
@@ -197,7 +201,7 @@ func captureDraft() -> Int32 {
         }
         let change = board.changeCount
         func focused() -> Bool {
-            guard board.changeCount == change, let current = editable(pid) else { return false }
+            guard destinationSelected(), board.changeCount == change, let current = editable(pid) else { return false }
             return CFEqual(field, current)
         }
         guard focused(), chord(kVK_ANSI_V, pid) else { return 1 }
@@ -285,21 +289,37 @@ func captureDraft() -> Int32 {
                 if let focus = attribute(ax, kAXFocusedUIElementAttribute),
                    let role = attribute(focus as! AXUIElement, kAXRoleAttribute) as? String,
                    [kAXTextAreaRole, kAXTextFieldRole, "AXWebArea"].contains(role) { break }
-            } else if editable(pid) != nil { break }
+            } else if target == 3 || editable(pid) != nil { break }
             if target == 1, attempt % 5 == 0, let window = attribute(ax, kAXFocusedWindowAttribute),
                chatComposer(window as! AXUIElement) != nil { break }
             wait(0.05)
         }
     }
     if cold || target == 0 { wait(0.2) }
-    guard chord(kVK_ANSI_N, pid, option: target == 0) else { return 1 }
+    if target == 3 {
+        for _ in 0..<60 {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, unchanged() else { return 1 }
+            if let window = attribute(ax, kAXFocusedWindowAttribute),
+               let tab = hermesCurrentTab(window as! AXUIElement) {
+                mainTab = tab
+                break
+            }
+            wait(0.1)
+        }
+        guard mainTab != nil else { return 1 }
+    } else if !chord(kVK_ANSI_N, pid, option: target == 0) { return 1 }
     // Let the New Chat event dispatch before probing. Both apps may reuse
     // the same accessibility node when already showing a blank chat.
     wait(target == 0 ? 0.3 : 0.12)
     for attempt in 0..<160 {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 1 }
         defer { wait(attempt < 10 ? 0.015 : 0.05) }
+        guard destinationSelected() else { continue }
         let focusedField = editable(pid)
+        if target == 3, attempt % 10 == 0, focusedField == nil,
+           let window = attribute(ax, kAXFocusedWindowAttribute) {
+            focusHermesComposer(window as! AXUIElement)
+        }
         if target == 1, attempt % 6 == 0,
            focusedField == nil,
            let window = attribute(ax, kAXFocusedWindowAttribute),
@@ -314,7 +334,12 @@ func captureDraft() -> Int32 {
         if target == 0 && !label.lowercased().contains("new thread") { continue }
         if target == 1 && label != "Ask ChatGPT" { continue }
         if target == 2 && !label.contains("Claude") { continue }
+        if target == 3 && label != "Message Hermes" { continue }
         if attribute(field, kAXRoleAttribute) as? String != kAXTextAreaRole { continue }
+        if target == 3 {
+            guard let controls = AttachmentControls.read(field, target: target), controls.names.isEmpty,
+                  !controls.busy, destinationSelected() else { return 1 }
+        }
         if draft.isEmpty { return pasteFiles(pid, field) }
         guard unchanged(),
               let current = editable(pid), CFEqual(field, current),
@@ -327,11 +352,13 @@ func captureDraft() -> Int32 {
             guard CFEqual(focused, current) else { return 1 }
             guard let result = attribute(current, kAXValueAttribute) as? String,
                   result == draft || result == draft + "\n" else { continue }
-            guard unchanged() else { return 1 }
+            guard unchanged(), destinationSelected() else { return 1 }
             if !files.isEmpty { return pasteFiles(pid, current) }
-            if target == 1 {
-                guard let button = nearbySend(current) else { continue }
-                guard let active = editable(pid), CFEqual(current, active),
+            if target == 1 || target == 3 {
+                let controls = target == 3 ? AttachmentControls.read(current, target: target) : nil
+                if let controls, controls.busy || !controls.names.isEmpty { return 1 }
+                guard let button = target == 3 ? controls?.send : nearbySend(current) else { continue }
+                guard destinationSelected(), let active = editable(pid), CFEqual(current, active),
                       attribute(active, kAXValueAttribute) as? String == result,
                       AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return 1 }
             } else if !chord(kVK_Return, pid, command: false) { return 1 }
