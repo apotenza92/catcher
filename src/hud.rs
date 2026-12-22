@@ -759,41 +759,41 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                 label(&name, fg)
             };
             let width = if p.previews.contains_key(path) {
-                64.
+                attachments::SIDE as f32
             } else {
-                (name.chars().count() as f32 * 8. + 24.).clamp(80., 300.)
+                (name.chars().count() as f32 * 8. + 8.).clamp(60., 280.)
             };
             let mut card = el()
                 .key(format!("attachment-{i}"))
                 .label(name.clone())
-                .size(width, 64.)
-                .center()
-                .radius(10.)
-                .fill(fg.alpha(0.075))
-                .on_hover_change(move |p: &mut Panel, inside, _| {
+                .size(width + 20., 64.)
+                .on_hover_change(move |p: &mut Panel, inside, tx| {
+                    tx.instant();
+                    tx.request_urgent_frame();
                     if inside {
                         p.hovered_file = Some(i);
                     } else if p.hovered_file == Some(i) {
                         p.hovered_file = None;
                     }
                 })
-                .child(preview);
+                .child(
+                    el().absolute(0., 0.)
+                        .size(width, 64.)
+                        .center()
+                        .child(preview),
+                );
             if p.hovered_file == Some(i) {
+                let cross = rune::Shape::new()
+                    .line([2., 2.], [10., 10.], 1.6, rune::LineCap::Round, fg)
+                    .line([10., 2.], [2., 10.], 1.6, rune::LineCap::Round, fg);
                 card = card.child(
                     el().key(format!("remove-{i}"))
                         .role("button")
                         .label(format!("Remove {name}"))
-                        .absolute(width - 24., 4.)
+                        .absolute(width, 0.)
                         .size(20., 20.)
-                        .radius(10.)
                         .center()
-                        .fill(Color::BLACK.alpha(0.78))
-                        .hover_fill(Color::BLACK)
-                        .child(
-                            text("×")
-                                .font(TextStyle::new(15., 600.))
-                                .color(Color::WHITE),
-                        )
+                        .child(rune::canvas(cross).size(12., 12.))
                         .on_press(move |p: &mut Panel, tx: &mut Tx| {
                             if i < p.files.len() {
                                 p.files.remove(i);
@@ -1072,7 +1072,7 @@ mod tests {
             for remaining in (0..3).rev() {
                 let (x, y) = rt.find("attachment-0").unwrap();
                 rt.pointer_move(x, y);
-                rt.frame(0.02);
+                rt.frame(0.);
                 let (rx, ry) = rt.find("remove-0").unwrap();
                 assert!(rx > x && ry < y);
                 rt.pointer_move(rx, ry);
