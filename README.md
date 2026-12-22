@@ -71,7 +71,7 @@ Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app directly
 
 Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If you see **Check destination**, inspect the conversation before retrying. An app may have sent the message without exposing the confirmation to Catcher. English control labels are required.
 
-### Attachments (development builds)
+### Attachments
 
 Paste a screenshot or copied files into the prompt, or drag files onto Quick Capture. Previews appear above the prompt. Scroll sideways through the row and hover over a preview to reveal its × button. Escape keeps the draft. Catcher remembers file paths and stores pasted images locally in `Attachments`. Keep the originals in place. On startup, Catcher clears pasted images older than a day unless they belong to the current draft. History stores prompt text, not file contents.
 
