@@ -168,11 +168,34 @@ private func nearbySend(_ field: AXUIElement) -> AXUIElement? {
 }
 
 func captureDraft() -> Int32 {
+    let files = CommandLine.arguments.dropFirst(2).dropLast().map { URL(fileURLWithPath: $0) }
     let bundles = ["com.t3tools.t3code", "com.openai.codex", "com.anthropic.claudefordesktop"]
     guard let target = Int(CommandLine.arguments.last ?? ""), bundles.indices.contains(target),
           let draft = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
-          !draft.isEmpty, AXIsProcessTrusted(), NSPasteboard.general.string(forType: .string) == draft
-    else { return 1 }
+          !draft.isEmpty || !files.isEmpty, AXIsProcessTrusted() else { return 1 }
+    let expected = draft.isEmpty ? files[0].lastPathComponent : draft
+    let board = NSPasteboard.general
+    let initialChange = board.changeCount
+    func unchanged() -> Bool {
+        board.changeCount == initialChange && board.string(forType: .string) == expected
+    }
+    guard unchanged() else { return 1 }
+    // The destination owns the upload. Never press Send before the user can check it.
+    func pasteFiles(_ pid: pid_t, _ field: AXUIElement) -> Int32 {
+        guard files.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let active = editable(pid), CFEqual(field, active), unchanged() else { return 1 }
+        board.clearContents()
+        if files.count == 1, files[0].pathExtension.lowercased() == "png",
+           let data = try? Data(contentsOf: files[0], options: .mappedIfSafe) {
+            guard board.setData(data, forType: .png) else { return 1 }
+        } else {
+            guard board.writeObjects(files.map { $0 as NSURL }) else { return 1 }
+        }
+        guard let current = editable(pid), CFEqual(field, current),
+              chord(kVK_ANSI_V, pid) else { return 1 }
+        return 0
+    }
     let bundle = bundles[target]
     let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
     let cold = running == nil
@@ -215,7 +238,7 @@ func captureDraft() -> Int32 {
     if cold || target == 1 {
         for attempt in 0..<300 {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  NSPasteboard.general.string(forType: .string) == draft else {return 1}
+                  unchanged() else {return 1}
             if attempt % 10 == 0 {
                 AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             }
@@ -254,7 +277,8 @@ func captureDraft() -> Int32 {
         if target == 1 && label != "Ask ChatGPT" { continue }
         if target == 2 && !label.contains("Claude") { continue }
         if attribute(field, kAXRoleAttribute) as? String != kAXTextAreaRole { continue }
-        guard NSPasteboard.general.string(forType: .string) == draft,
+        if draft.isEmpty { return pasteFiles(pid, field) }
+        guard unchanged(),
               let current = editable(pid), CFEqual(field, current),
               chord(kVK_ANSI_V, pid) else { return 1 }
         for attempt in 0..<36 {
@@ -265,7 +289,8 @@ func captureDraft() -> Int32 {
             guard CFEqual(focused, current) else { return 1 }
             guard let result = attribute(current, kAXValueAttribute) as? String,
                   result == draft || result == draft + "\n" else { continue }
-            guard NSPasteboard.general.string(forType: .string) == draft else { return 1 }
+            guard unchanged() else { return 1 }
+            if !files.isEmpty { return pasteFiles(pid, current) }
             if target == 1 {
                 guard let button = nearbySend(current) else { continue }
                 guard let active = editable(pid), CFEqual(current, active),

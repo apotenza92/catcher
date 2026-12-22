@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::{path::PathBuf, process::Command};
 
 pub const APPS: [&str; 3] = ["T3 Code", "ChatGPT", "Claude"];
 
@@ -9,7 +9,7 @@ pub const ACTION: &str = if cfg!(target_os = "macos") {
 };
 
 #[cfg(windows)]
-pub(crate) fn launch(target: usize, _draft: &str) -> Result<(), String> {
+pub(crate) fn launch(target: usize, _draft: &str, _files: &[PathBuf]) -> Result<(), String> {
     let mut cmd = Command::new("powershell.exe");
     let name = APPS[target];
     cmd.args(["-NoProfile","-NonInteractive","-Command"]).arg(format!("$a = Get-StartApps | Where-Object {{ $_.Name -eq '{name}' -or $_.Name -eq '{name} (Nightly)' }} | Select-Object -First 1; if (!$a) {{ exit 1 }}; Start-Process explorer.exe ('shell:AppsFolder\\' + $a.AppID)"));
@@ -29,10 +29,11 @@ pub(crate) fn launch(target: usize, _draft: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn launch(target: usize, draft: &str) -> Result<(), String> {
+pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), String> {
     use std::{io::Write, process::Stdio};
     let mut child = Command::new(crate::keyboard::executable().map_err(|_| "Missing helper")?)
         .arg("--capture")
+        .args(files)
         .arg(target.to_string())
         .stdin(Stdio::piped())
         .spawn()
@@ -50,7 +51,7 @@ pub(crate) fn launch(target: usize, draft: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn launch(target: usize, _draft: &str) -> Result<(), String> {
+pub(crate) fn launch(target: usize, _draft: &str, _files: &[PathBuf]) -> Result<(), String> {
     let commands: &[&str] = match target {
         0 => &["t3-code", "t3-code-nightly"],
         1 => &["chatgpt"],
@@ -111,9 +112,10 @@ impl Submission {
             true
         }
     }
-    pub fn deliver(self) -> (Result<(), String>, bool) {
-        let result = launch(self.destination, &self.draft);
+    pub fn deliver(self, files: &[PathBuf]) -> (Result<(), String>, bool) {
+        let result = launch(self.destination, &self.draft, files);
         let status = match &result {
+            Ok(()) if !files.is_empty() => "Opened for review",
             Ok(()) if cfg!(target_os = "macos") => "Sent",
             Ok(()) => "Copied",
             Err(_) if cfg!(target_os = "macos") => "Unconfirmed",

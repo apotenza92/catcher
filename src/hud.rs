@@ -33,6 +33,9 @@ struct Panel {
     bounds: (f32, f32),
     position: position::Position,
     draft: TextEdit,
+    files: Vec<std::path::PathBuf>,
+    hovered_file: Option<usize>,
+    previews: std::collections::HashMap<std::path::PathBuf, rune::Shape>,
     #[cfg(feature = "speech")]
     autosave: history::Draft,
     target: usize,
@@ -94,6 +97,13 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
             bounds: HUD_SIZE,
             position: Default::default(),
             draft,
+            hovered_file: None,
+            previews: Default::default(),
+            files: if voice || std::env::args().any(|a| a == "--preview-hud") {
+                vec![]
+            } else {
+                attachments::restore()
+            },
             #[cfg(feature = "speech")]
             autosave,
             target,
@@ -101,7 +111,10 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
         };
         let handle = app.overlay(spec, state);
         let copy = handle.clone();
-        handle.update(move |p, _| p.window = Some(copy));
+        handle.update(move |p, _| {
+            p.window = Some(copy);
+            p.load_previews(&p.files);
+        });
         handle
     };
     let panels = Panels {
@@ -265,10 +278,46 @@ impl Host for Panel {
         &mut self.draft
     }
 }
+#[cfg(target_os = "macos")]
+fn register_drop(window: &OverlayHandle<Panel>) {
+    use std::{
+        ffi::{CStr, OsStr, c_char},
+        os::unix::ffi::OsStrExt,
+        path::PathBuf,
+        sync::OnceLock,
+    };
+    static COMPOSER: OnceLock<OverlayHandle<Panel>> = OnceLock::new();
+    extern "C" fn receive(paths: *const *const c_char, count: usize) {
+        // Drop.m lends an array of count valid, terminated paths until we return.
+        let files: Vec<_> = unsafe { std::slice::from_raw_parts(paths, count) }
+            .iter()
+            .map(|&path| {
+                let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
+                PathBuf::from(OsStr::from_bytes(bytes))
+            })
+            .collect();
+        if let Some(w) = COMPOSER.get() {
+            w.update(move |p, tx| {
+                if p.visible {
+                    p.attach(&files, tx);
+                }
+            });
+        }
+    }
+    unsafe extern "C" {
+        fn catcher_register_drop(number: i32, receive: extern "C" fn(*const *const c_char, usize));
+    }
+    if let Some(number) = window.window_number() {
+        COMPOSER.get_or_init(|| window.clone());
+        // The callback has static lifetime. The shim resolves the window on AppKit's main queue.
+        unsafe { catcher_register_drop(number as i32, receive) };
+    }
+}
+
 impl Panel {
     fn text_limit(&self) -> f32 {
         // Vertical padding, row gap and footer.
-        (self.position.max_height() - 20. - 6. - 28.).max(56.)
+        (self.position.max_height() - 54. - if self.files.is_empty() { 0. } else { 72. }).max(56.)
     }
     fn open(&mut self, tx: &mut Tx) {
         self.visible = true;
@@ -280,6 +329,10 @@ impl Panel {
             if p.visible
                 && let Some(w) = &p.window
             {
+                #[cfg(target_os = "macos")]
+                if !p.voice {
+                    register_drop(w);
+                }
                 p.position
                     .locate(|point| w.screen_to_local(point), p.bounds);
                 w.set_placement(Some(p.position.placement(p.bounds)));
@@ -296,6 +349,7 @@ impl Panel {
         #[cfg(feature = "speech")]
         let _ = self.autosave.save(&self.draft.text, self.target);
         self.visible = false;
+        self.hovered_file = None;
         self.recording = false;
         self.live.clear();
         self.status.clear();
@@ -320,78 +374,162 @@ impl Panel {
             w.set_placement(Some(self.position.placement(self.bounds)));
         }
     }
+    fn load_previews(&self, paths: &[std::path::PathBuf]) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let paths = paths.to_vec();
+        std::thread::spawn(move || {
+            for path in paths {
+                if let Some(preview) = attachments::preview(&path) {
+                    window.update(move |p, _| {
+                        if p.files.contains(&path) {
+                            p.previews.insert(path, preview);
+                        }
+                    });
+                }
+            }
+        });
+    }
+    fn save_files(&mut self) {
+        self.previews.retain(|path, _| self.files.contains(path));
+        self.status.clear();
+        if attachments::save(&self.files).is_err() {
+            self.status = "Files not saved".into();
+        }
+    }
+    fn attach(&mut self, files: &[std::path::PathBuf], tx: &mut Tx) {
+        if files.iter().any(|f| !f.is_absolute() || !f.is_file()) {
+            self.status = "Invalid file".into();
+            return;
+        }
+        let start = self.files.len();
+        for file in files {
+            if !self.files.contains(file) {
+                self.files.push(file.clone());
+            }
+        }
+        if self.files.len() > start {
+            self.load_previews(&self.files[start..]);
+            tx.scroll_into_view(format!("attachment-{}", self.files.len() - 1));
+        }
+        self.save_files();
+        tx.focus("entry", true);
+        tx.settle();
+    }
+    fn paste(&mut self, content: &rune::ClipboardContent, tx: &mut Tx) -> bool {
+        if !content.files().is_empty() {
+            self.attach(content.files(), tx);
+        } else if let Some(image) = content.image() {
+            match attachments::image(image.png()) {
+                Ok(file) => self.attach(&[file], tx),
+                Err(_) => self.status = "Image save failed".into(),
+            }
+        } else {
+            return false;
+        }
+        true
+    }
     fn send(&mut self, tx: &mut Tx) {
-        if self.draft.text.trim().is_empty() {
+        if self.files.iter().any(|f| !f.is_file()) {
+            self.status = "Missing file".into();
+            return;
+        }
+        if self.draft.text.trim().is_empty() && self.files.is_empty() {
             tx.focus("entry", true);
             return;
         }
         let target = self.target;
         let draft = self.draft.text.clone();
         let submission = capture::Submission::new(target, draft.clone());
-        tx.copy_then(draft.clone(), move |p: &mut Panel, result, _| {
-            if result.is_err() {
-                p.status = if submission.finish("Copy failed") {
-                    "Copy failed"
-                } else {
-                    "Copy and history save failed"
-                }
-                .into();
-                #[cfg(feature = "speech")]
-                p.parent.update(|s, _| {
-                    if s.page == Page::History {
-                        s.library.refresh(s.handle.clone());
+        let files = self.files.clone();
+        tx.copy_rich_then(
+            attachments::clipboard(&draft, &files),
+            move |p: &mut Panel, result, _| {
+                if result.is_err() {
+                    p.status = if submission.finish("Copy failed") {
+                        "Copy failed"
+                    } else {
+                        "Copy and history save failed"
                     }
-                });
-                return;
-            }
-            if p.draft.text == draft {
-                #[cfg(feature = "speech")]
-                if submission.recorded() {
-                    p.autosave.submitted();
-                }
-                p.draft = TextEdit::new("");
-                p.close();
-            }
-            p.parent.update(move |s, _| {
-                s.destination = target;
-            });
-
-            let window = p.window.clone();
-            let parent = p.parent.clone();
-            std::thread::spawn(move || {
-                let (result, saved) = submission.deliver();
-                parent.update(move |s, _| {
+                    .into();
                     #[cfg(feature = "speech")]
-                    {
+                    p.parent.update(|s, _| {
                         if s.page == Page::History {
                             s.library.refresh(s.handle.clone());
                         }
-                        if !saved && s.speech.stop.is_none() {
-                            s.hud_notice("History save failed");
-                        }
-                    }
-                    #[cfg(not(feature = "speech"))]
-                    let _ = (s, saved);
-                });
-                if result.is_err()
-                    && let Some(w) = window
-                {
-                    w.update(move |p, _| {
-                        // A late failure must not steal focus from the destination.
-                        if !p.visible && p.draft.text.is_empty() {
-                            p.draft = TextEdit::new(&draft);
-                            p.status = "Check destination".into();
-                        }
+                    });
+                    return;
+                }
+                if p.draft.text == draft && p.files == files {
+                    if files.is_empty() {
                         #[cfg(feature = "speech")]
-                        p.parent.update(|s, _| {
-                            if s.speech.stop.is_none() {
-                                s.hud_notice("Check destination");
+                        if submission.recorded() {
+                            p.autosave.submitted();
+                        }
+                        p.draft = TextEdit::new("");
+                    }
+                    p.close();
+                }
+                p.parent.update(move |s, _| {
+                    s.destination = target;
+                });
+
+                let window = p.window.clone();
+                let parent = p.parent.clone();
+                std::thread::spawn(move || {
+                    let (result, saved) = submission.deliver(&files);
+                    parent.update(move |s, _| {
+                        #[cfg(feature = "speech")]
+                        {
+                            if s.page == Page::History {
+                                s.library.refresh(s.handle.clone());
+                            }
+                            if !saved && s.speech.stop.is_none() {
+                                s.hud_notice("History save failed");
+                            }
+                        }
+                        #[cfg(not(feature = "speech"))]
+                        let _ = (s, saved);
+                    });
+                    if result.is_ok()
+                        && !files.is_empty()
+                        && let Some(w) = &window
+                    {
+                        w.update(move |p, _| {
+                            if !p.visible && p.draft.text == draft && p.files == files {
+                                #[cfg(feature = "speech")]
+                                if saved {
+                                    p.autosave.submitted();
+                                }
+                                p.draft = TextEdit::new("");
+                                p.files.clear();
+                                p.save_files();
                             }
                         });
-                    });
-                }
-            });
-        });
+                    } else if result.is_err()
+                        && let Some(w) = window
+                    {
+                        w.update(move |p, _| {
+                            // A late failure must not steal focus from the destination.
+                            if !p.visible && p.draft.text.is_empty() && p.files.is_empty() {
+                                p.draft = TextEdit::new(&draft);
+                                p.status = "Check destination".into();
+                            }
+                            #[cfg(feature = "speech")]
+                            p.parent.update(|s, _| {
+                                if s.speech.stop.is_none() {
+                                    s.hud_notice("Check destination");
+                                }
+                            });
+                        });
+                    }
+                });
+            },
+        );
     }
 }
 fn label(s: &str, c: Color) -> El {
@@ -571,7 +709,8 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         .color(fg)
         .padding(4.)
         .w_full()
-        .on_edit(|p: &mut Panel| &mut p.draft);
+        .on_edit(|p: &mut Panel| &mut p.draft)
+        .on_input_paste(Panel::paste);
     #[cfg(feature = "speech")]
     let editor = editor.on_input_change(|p: &mut Panel, _| {
         // Checkpoint during the edit, even when no subsequent frame is drawn.
@@ -598,7 +737,80 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
             dim,
         ));
     }
+    let mut panel = panel;
+    let mut action = capture::ACTION;
+    if !p.files.is_empty() {
+        if cfg!(target_os = "macos") {
+            action = "Review";
+        }
+        let mut strip = row()
+            .key("attachments")
+            .h(66.)
+            .items_center()
+            .gap(5.)
+            .scroll_x()
+            .scroll_x_wheel(true);
+        for (i, path) in p.files.iter().enumerate() {
+            let name = attachments::name(path);
+            let preview = if let Some(image) = p.previews.get(path) {
+                let side = attachments::SIDE as f32;
+                rune::canvas(image.clone()).size(side, side)
+            } else {
+                label(&name, fg)
+            };
+            let width = if p.previews.contains_key(path) {
+                64.
+            } else {
+                (name.chars().count() as f32 * 8. + 24.).clamp(80., 300.)
+            };
+            let mut card = el()
+                .key(format!("attachment-{i}"))
+                .label(name.clone())
+                .size(width, 64.)
+                .center()
+                .radius(10.)
+                .fill(fg.alpha(0.075))
+                .on_hover_change(move |p: &mut Panel, inside, _| {
+                    if inside {
+                        p.hovered_file = Some(i);
+                    } else if p.hovered_file == Some(i) {
+                        p.hovered_file = None;
+                    }
+                })
+                .child(preview);
+            if p.hovered_file == Some(i) {
+                card = card.child(
+                    el().key(format!("remove-{i}"))
+                        .role("button")
+                        .label(format!("Remove {name}"))
+                        .absolute(width - 24., 4.)
+                        .size(20., 20.)
+                        .radius(10.)
+                        .center()
+                        .fill(Color::BLACK.alpha(0.78))
+                        .hover_fill(Color::BLACK)
+                        .child(
+                            text("×")
+                                .font(TextStyle::new(15., 600.))
+                                .color(Color::WHITE),
+                        )
+                        .on_press(move |p: &mut Panel, tx: &mut Tx| {
+                            if i < p.files.len() {
+                                p.files.remove(i);
+                                p.hovered_file = None;
+                                p.save_files();
+                            }
+                            tx.focus("entry", true);
+                        }),
+                );
+            }
+            strip = strip.child(card);
+        }
+        panel = panel.child(strip);
+    }
     panel
+        .child(prompt)
+        .on_drop_files(Panel::attach)
         .on_key_preview(|p: &mut Panel, e, tx| {
             if p.route_key(e, tx) {
                 return true;
@@ -620,13 +832,12 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                 _ => false,
             }
         })
-        .child(prompt)
         .child(
             footer
                 .child(picker::strip::<Panel>(p.target, fg))
                 .child(el().grow(1.))
                 .child(
-                    button("send", &format!("{} ↵", capture::ACTION), bg, Panel::send)
+                    button("send", &format!("{action} ↵"), bg, Panel::send)
                         .fill(fg)
                         .hover_fill(fg.mix(bg, 0.12)),
                 ),
@@ -715,6 +926,9 @@ mod tests {
                 bounds: HUD_SIZE,
                 position: Default::default(),
                 draft: TextEdit::new("draft"),
+                files: vec![],
+                hovered_file: None,
+                previews: Default::default(),
                 #[cfg(feature = "speech")]
                 autosave: Default::default(),
                 target: 0,
@@ -823,6 +1037,57 @@ mod tests {
                 cmd: true,
                 ..Mods::NONE
             };
+            let original = rt.state.draft.text.clone();
+            rt.paste_content(rune::ClipboardContent::new("plain"));
+            rt.frame(0.02);
+            assert!(rt.state.draft.text.contains("plain"));
+            let after_text = rt.state.draft.text.clone();
+            let file = std::fs::canonicalize("assets/hicolor/16.png").unwrap();
+            rt.paste_content(
+                rune::ClipboardContent::new("not a path in the prompt").with_files([file.clone()]),
+            );
+            rt.frame(0.02);
+            assert_eq!(rt.state.files, std::slice::from_ref(&file));
+            let image = rune::ClipboardImage::from_png(std::fs::read(&file).unwrap()).unwrap();
+            rt.paste_content(rune::ClipboardContent::new("").with_image(image));
+            rt.frame(0.02);
+            assert_eq!(rt.state.files.len(), 2);
+            assert_eq!(
+                std::fs::read(&rt.state.files[1]).unwrap(),
+                std::fs::read(&file).unwrap()
+            );
+            let preview = attachments::preview(&rt.state.files[1]).unwrap();
+            rt.update(move |p, _| {
+                p.previews.insert(p.files[1].clone(), preview);
+            });
+            rt.frame(0.02);
+            assert!(rt.find("attachments").unwrap().1 < rt.find("entry").unwrap().1);
+            let second = std::fs::canonicalize("README.md").unwrap();
+            let at = rt.find("entry").unwrap();
+            rt.drop_files(vec![file, second], Some(at));
+            rt.frame(0.02);
+            assert_eq!(rt.state.files.len(), 3);
+            assert_eq!(rt.state.draft.text, after_text);
+            assert_eq!(attachments::restore(), rt.state.files);
+            for remaining in (0..3).rev() {
+                let (x, y) = rt.find("attachment-0").unwrap();
+                rt.pointer_move(x, y);
+                rt.frame(0.02);
+                let (rx, ry) = rt.find("remove-0").unwrap();
+                assert!(rx > x && ry < y);
+                rt.pointer_move(rx, ry);
+                rt.frame(0.02);
+                rt.pointer_down(rx, ry);
+                rt.pointer_up(rx, ry);
+                rt.frame(0.02);
+                assert_eq!(rt.state.files.len(), remaining);
+                rt.pointer_move(2., 2.);
+                rt.frame(0.02);
+                assert!(rt.find("remove-0").is_none());
+            }
+            assert!(attachments::restore().is_empty());
+            attachments::cleanup_test_files();
+            rt.update(move |p, _| p.draft = TextEdit::new(&original));
             assert_eq!(capture::APPS, ["T3 Code", "ChatGPT", "Claude"]);
             assert!(rt.find("project").is_none());
             press(&mut rt, Key::Command('1'), primary);

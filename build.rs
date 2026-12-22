@@ -18,6 +18,24 @@ fn main() {
         "x86_64" => "x86_64",
         _ => panic!("Unsupported macOS target"),
     };
+    let drop_object = dir.join("drop.o");
+    assert!(
+        Command::new("xcrun")
+            .args([
+                "clang",
+                "-target",
+                &format!("{arch}-apple-macosx14.4"),
+                "-fobjc-arc",
+                "-c",
+                "native/macos/Drop.m",
+                "-o"
+            ])
+            .arg(&drop_object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-arg-bin=catcher={}", drop_object.display());
     let helper = dir.join("catcher-keys");
     let mut cmd = Command::new("xcrun");
     cmd.args([

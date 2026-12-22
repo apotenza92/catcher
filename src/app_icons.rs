@@ -20,7 +20,7 @@ pub fn load() {
                         return None;
                     }
                     let (w, h, data) = rune::image::app_icon_rgba(&path, SIDE).ok()?;
-                    icon_shape(w, h, &data)
+                    bitmap(w, h, &data, SIDE)
                 })
             })
         })
@@ -29,12 +29,12 @@ pub fn load() {
 
 // Rune's Metal overlay leaves bitmap nodes blank. Cache horizontal runs
 // as a single canvas per app so drawing doesn't need an image upload.
-fn icon_shape(width: u32, height: u32, data: &[u8]) -> Option<Shape> {
+pub fn bitmap(width: u32, height: u32, data: &[u8], side: u32) -> Option<Shape> {
     if width == 0 || height == 0 {
         return None;
     }
-    let left = (SIDE as f32 - width as f32) / 2.;
-    let top = (SIDE as f32 - height as f32) / 2.;
+    let left = (side as f32 - width as f32) / 2.;
+    let top = (side as f32 - height as f32) / 2.;
     let mut icon = Shape::new();
     for (y, row) in data
         .as_chunks::<4>()

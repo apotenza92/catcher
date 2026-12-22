@@ -61,6 +61,12 @@ Command + 1–3 on Mac or Alt + 1–3 on Windows and Linux picks an app directly
 
 On macOS, **Send** copies the draft and requests a new chat in the destination. T3 Code uses its New Thread Without Project shortcut. The helper checks for an empty composer, pastes once and submits only after reading back the matching prompt in the same focused field. Check the conversation before retrying an unconfirmed send. On Windows and Linux, **Copy & open** leaves pasting to you. Command + Return or Ctrl + Enter performs the same action. Switching apps keeps the draft in memory.
 
+### Attachments (development builds)
+
+Paste a screenshot or copied files into the prompt, or drag files onto Quick Capture. Previews appear above the prompt. Scroll sideways through the row and hover over a preview to reveal its × button. Escape keeps the draft. Catcher remembers file paths and stores pasted images locally in `Attachments`. Keep the originals in place. On startup, Catcher clears pasted images older than a day unless they belong to the current draft. History stores prompt text, not file contents.
+
+On Mac, **Review** opens a new conversation and pastes the text and attachments. Check that the app accepted the files, then send there. On Windows and Linux, **Copy & open** puts text and files on the clipboard together. Some apps paste only one format at a time.
+
 ## Local dictation
 
 The first launch checks the Hugging Face cache and otherwise downloads the pinned English speech model over HTTPS to Catcher's application data folder. The current [Parakeet Unified English 0.6B Q8_0 model](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) is about 697 MiB and has its own [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). Downloads can resume. Size and SHA-256 must match before use. The app does not modify Handy's cache.

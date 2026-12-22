@@ -9,6 +9,7 @@ use rune::{
 use rune::Mods;
 mod app_icons;
 mod appearance;
+mod attachments;
 mod capture;
 #[cfg(feature = "speech")]
 mod history;
