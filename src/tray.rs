@@ -164,7 +164,10 @@ mod tests {
             .bitmaps()
             .map(|bitmap| {
                 assert_eq!(bitmap.width, bitmap.height);
-                assert!(bitmap.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0));
+                let (pixels, trailing) = bitmap.rgba.as_chunks::<4>();
+                assert!(trailing.is_empty());
+                assert_eq!(pixels.len(), (bitmap.width * bitmap.height) as usize);
+                assert!(pixels.iter().any(|pixel| pixel[3] != 0));
                 bitmap.width
             })
             .collect();
