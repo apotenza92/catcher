@@ -11,9 +11,9 @@ Catcher is a menu bar and tray app for macOS, Windows and Linux. Dictate into th
 | Hold Caps Lock | Use the [editing shortcuts](#keyboard) |
 | Tap Caps Lock | Escape |
 
-Shortcuts start **off**. Enable them in Settings. The next Mac release remembers your choices across launches. Windows and Linux shortcuts are session-only. Linux uses an optional system-wide keyd configuration for Caps Lock.
+Shortcuts start **off**. Enable them in Settings. The Mac app remembers your choices across launches. Windows and Linux shortcuts are session-only. Linux uses an optional system-wide keyd configuration for Caps Lock.
 
-[**0.0.2**](https://github.com/apotenza92/catcher/releases/tag/v0.0.2) introduces the Linen app icon. Look for a simple monochrome net in the menu bar or system tray.
+[**0.0.3**](https://github.com/apotenza92/catcher/releases/tag/v0.0.3) adds attachments and Hermes to Quick Capture, plus launch at login and automatic updates on Mac.
 
 ## Install
 
@@ -37,7 +37,7 @@ Already installed through Homebrew? Quit Catcher and run `brew upgrade --cask ap
 
 ### Mac updates
 
-Starting with the next stable release, Catcher checks for updates through Sparkle and downloads and installs signed stable updates automatically. Use **Check for Updates…** in the menu bar to check manually, or change **Automatically install updates** in Settings → General. Versions 0.0.1 and 0.0.2 need one manual or Homebrew upgrade first.
+Starting with 0.0.3, Catcher checks for updates through Sparkle and downloads and installs signed stable updates automatically. Use **Check for Updates…** in the menu bar to check manually, or change **Automatically install updates** in Settings → General. Versions 0.0.1 and 0.0.2 need one manual or Homebrew upgrade first.
 
 Use **Settings → General → Launch at login** to start the Mac app in the menu bar with your saved shortcuts. **Stop all shortcuts** pauses them until the next launch. Toggle individual shortcuts off to disable them permanently.
 
@@ -59,7 +59,7 @@ Drag the dots to move either HUD. While dragging, the HUD snaps near the midpoin
 
 ## Quick Capture
 
-Development builds offer T3 Code, ChatGPT, Claude and Hermes Agent, in that order. Destinations appear even if the apps are not installed.
+Quick Capture offers T3 Code, ChatGPT, Claude and Hermes Agent, in that order. Destinations appear even if the apps are not installed.
 
 Click an app below the prompt, press Tab to move forward or use Shift + Tab or backtick to move back. When the apps overflow, scroll sideways or use the mouse wheel over the row.
 
@@ -69,7 +69,7 @@ Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app directly
 
 **Send** (Enter) requests a new conversation in T3 Code, ChatGPT or Claude. T3 Code uses New Thread Without Project. Hermes uses its current chat and never opens a new one. To limit Hermes to a named zone, put its exact name on one line in a file called `hermes-zone` beside Catcher’s `appearance` file. Leave that zone selected and the composer empty.
 
-Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If you see **Check destination**, inspect the conversation before retrying. An app may have sent the message without exposing the confirmation to Catcher. English control labels are required. The 0.0.2 release still uses Copy & open on Windows and Linux.
+Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If you see **Check destination**, inspect the conversation before retrying. An app may have sent the message without exposing the confirmation to Catcher. English control labels are required.
 
 ### Attachments (development builds)
 
