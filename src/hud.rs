@@ -768,11 +768,8 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         ));
     }
     let mut panel = panel;
-    let mut action = capture::ACTION;
+    let action = capture::ACTION;
     if !p.files.is_empty() {
-        if cfg!(target_os = "macos") {
-            action = "Review";
-        }
         let mut strip = row()
             .key("attachments")
             .h(ATTACHMENT_HEIGHT - 6.)

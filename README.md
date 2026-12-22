@@ -65,7 +65,7 @@ On macOS, **Send** copies the draft and requests a new chat in the destination. 
 
 Paste a screenshot or copied files into the prompt, or drag files onto Quick Capture. Previews appear above the prompt. Scroll sideways through the row and hover over a preview to reveal its × button. Escape keeps the draft. Catcher remembers file paths and stores pasted images locally in `Attachments`. Keep the originals in place. On startup, Catcher clears pasted images older than a day unless they belong to the current draft. History stores prompt text, not file contents.
 
-On Mac, **Review** opens a new conversation and pastes the text and attachments. Check that the app accepted the files, then send there. On Windows and Linux, **Copy & open** puts text and files on the clipboard together. Some apps paste only one format at a time.
+On Mac, **Send** with attachments opens a new conversation and pastes the text and attachments. Check that the app accepted the files, then send there. On Windows and Linux, **Copy & open** puts text and files on the clipboard together. Some apps paste only one format at a time.
 
 ## Local dictation
 
