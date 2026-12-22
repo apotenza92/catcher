@@ -39,6 +39,8 @@ jobs:
             Windows)
               cargo build --locked --release
               cp target/release/catcher.exe Catcher/
+              mkdir -p Catcher/assets/hicolor
+              cp assets/hicolor/128.png Catcher/assets/hicolor/
               7z a dist/windows-x64.zip Catcher
               ;;
             Linux)

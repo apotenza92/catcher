@@ -1,20 +1,39 @@
-<img src="assets/net.svg" width="88" alt="Butterfly net">
+<img src="assets/hicolor/128.png" width="104" alt="Catcher’s Linen icon with a copper butterfly and an open net">
 
 # Catcher
 
-**Catch a thought.** Speak to type at your cursor, or send a prompt straight to your favourite AI app.
+Catcher is a menu bar and tray app for macOS, Windows and Linux. Dictate into the current text field, draft a prompt for an AI app or edit text without leaving the home row.
 
-A Rust and Rune menu bar and tray app for macOS, Windows and Linux. Hold Caps Lock to edit text, draft a prompt in Quick Capture, or dictate locally. System shortcuts start **off** and opt-ins last for the session.
+| Shortcut | Action |
+| --- | --- |
+| Ctrl + Space | Start or stop local dictation |
+| Option + Space on Mac, Win + Space on Windows, Super + Space on Linux | Open Quick Capture |
+| Hold Caps Lock | Use the [editing shortcuts](#keyboard) |
+| Tap Caps Lock | Escape |
+
+Shortcuts start **off**. Enable them in Settings for the current session. Linux uses an optional system-wide keyd configuration for Caps Lock.
+
+[**0.0.2**](https://github.com/apotenza92/catcher/releases/tag/v0.0.2) introduces the Linen app icon. Look for a simple monochrome net in the menu bar or system tray.
 
 ## Install
 
 Download a [release](https://github.com/apotenza92/catcher/releases/latest) for your computer.
 
-- **macOS 14.4 or later** — extract the arm64 (Apple silicon) or x64 (Intel) zip and move Catcher to Applications. Alternatively, run `brew install --cask apotenza92/tap/catcher` after adding and trusting the tap.
+- **macOS 14.4 or later** — extract the arm64 (Apple silicon) or x64 (Intel) zip and move Catcher to Applications. Both Mac builds are signed and notarized.
 - **Windows 11 x64** — extract the zip and run `catcher.exe`. The Windows package is unsigned.
 - **Linux x64** — extract the archive built on Ubuntu 24.04, then run `./install.sh` from the extracted Catcher folder. See the Linux section for desktop dependencies.
 
 Open Settings from the net icon and enable the shortcuts you want. Catcher downloads a dictation model on first launch if needed. Audio and text history stay on disk until you delete them.
+
+### Homebrew on macOS
+
+```sh
+brew tap apotenza92/tap
+brew trust --tap apotenza92/tap
+brew install --cask apotenza92/tap/catcher
+```
+
+Already installed through Homebrew? Quit Catcher and run `brew upgrade --cask apotenza92/tap/catcher`. For manual installs, quit Catcher and replace the app or rerun the Linux installer. Keep your configuration folder to retain history, vocabulary and drafts.
 
 ## Build and run
 
@@ -114,6 +133,9 @@ Simple Mac Fixes can still handle window arrangement and remove the slide from t
 Windows hooks are limited to the work applications listed in `src/windows_keys.rs`. Unknown foreground apps pass through. The worker removes the hook while a process listed in the Windows GameConfigStore is running. Detection is best effort. Quit before playing games that require all hooks to be absent. Other apps' shortcuts remain independent.
 
 ## Development
+
+The [release guide](https://github.com/apotenza92/catcher/blob/main/release/README.md) covers native builds, signing and Homebrew publication. The artwork is checked in. To regenerate it on Mac, run `scripts/export-icons.sh --render` with Blender 5.2 and Inkscape installed. Omit `--render` to reuse the existing Linen render.
+
 
 - `cargo test --locked` runs the router and headless UI tests. On Mac it also checks native mappings without installing event taps.
 - `cargo run --features snapshots -- --snap general.png --scale 1` renders General. Use `--scene keyboard`, `--scene history`, `--scene vocabulary` or `--scene dictation` for the other pages. A debug build with `--preview-hud` shows both overlays without registering shortcuts or recording. Add `--proofread-preview` on Apple silicon to test the local model with a sample sentence.
