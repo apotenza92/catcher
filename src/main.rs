@@ -23,6 +23,8 @@ mod picker;
 mod position;
 #[cfg(feature = "speech")]
 mod speech;
+#[cfg(target_os = "macos")]
+mod startup;
 mod tray;
 mod ui;
 #[cfg(windows)]
@@ -39,6 +41,10 @@ enum Page {
     Keyboard,
 }
 struct State {
+    #[cfg(target_os = "macos")]
+    login: i32,
+    #[cfg(sparkle)]
+    updates: bool,
     appearance: rune::ColorScheme,
     panels: Option<hud::Panels>,
     page: Page,
@@ -54,6 +60,10 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            login: 0,
+            #[cfg(sparkle)]
+            updates: true,
             appearance: Default::default(),
             panels: None,
             page: Page::General,

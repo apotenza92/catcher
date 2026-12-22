@@ -272,6 +272,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     tx.request_urgent_frame();
                     s.keys.refresh();
                     s.page = page;
+                    #[cfg(target_os = "macos")]
+                    if page == Page::General {
+                        s.refresh_startup();
+                    }
                     #[cfg(feature = "speech")]
                     {
                         s.library.message.clear();
@@ -340,14 +344,22 @@ fn general(p: Paint, s: &State) -> El {
                 "Option + Space"
             },
             s.keys.capture.is_some(),
-            |s, _| s.toggle_space(true),
+            |s, _| {
+                s.toggle_space(true);
+                #[cfg(target_os = "macos")]
+                startup::remember(startup::QUICK, s.keys.capture.is_some());
+            },
         ),
         p.toggle(
             "voice",
             "Dictation",
             "Control + Space",
             s.keys.dictation.is_some(),
-            |s, _| s.toggle_space(false),
+            |s, _| {
+                s.toggle_space(false);
+                #[cfg(target_os = "macos")]
+                startup::remember(startup::VOICE, s.keys.dictation.is_some());
+            },
         ),
     ];
     #[cfg(windows)]
@@ -369,11 +381,37 @@ fn general(p: Paint, s: &State) -> El {
     ];
     let mut page = p
         .page("General")
-        .child(p.group(vec![p.setting("Appearance", "", modes)]))
+        .child(p.group(vec![
+            p.setting("Appearance", "", modes),
+            #[cfg(target_os = "macos")]
+            p.toggle(
+                "login",
+                "Launch at login",
+                if s.login == 2 {
+                    "Waiting for approval in Login Items"
+                } else {
+                    ""
+                },
+                s.login == 1,
+                |s, _| s.toggle_login(),
+            ),
+            #[cfg(sparkle)]
+            p.toggle(
+                "updates",
+                "Automatically install updates",
+                "",
+                s.updates,
+                |s, _| s.toggle_updates(),
+            ),
+        ]))
         .child(p.section("Global shortcuts", shortcuts))
         .child(p.group(vec![p.setting(
             "Current session",
-            "Shortcuts reset when you quit.",
+            if cfg!(target_os = "macos") {
+                "Saved shortcuts resume on next launch."
+            } else {
+                "Shortcuts reset when you quit."
+            },
             p.action("pause", "Stop all shortcuts", false, |s, _| s.shutdown()),
         )]));
     if cfg!(windows) {
@@ -422,9 +460,14 @@ fn keyboard_page(p: Paint, s: &State) -> El {
             s.keys.refresh();
             s.keys.notice.clear();
             if s.keys.active() {
-                s.keys.stop()
+                s.keys.stop();
+                #[cfg(target_os = "macos")]
+                startup::remember(startup::HYPER, false);
             } else if let Err(e) = s.keys.start(s.handle.clone()) {
                 s.keys.notice = e;
+            } else {
+                #[cfg(target_os = "macos")]
+                startup::remember(startup::HYPER, true);
             }
         },
     )];
@@ -510,7 +553,18 @@ mod tests {
             for (page, controls) in [
                 (
                     Page::General,
-                    &["Auto", "Light", "Dark", "quick", "voice", "pause"][..],
+                    &[
+                        "Auto",
+                        "Light",
+                        "Dark",
+                        #[cfg(target_os = "macos")]
+                        "login",
+                        #[cfg(sparkle)]
+                        "updates",
+                        "quick",
+                        "voice",
+                        "pause",
+                    ][..],
                 ),
                 #[cfg(not(target_os = "linux"))]
                 (Page::Keyboard, &["start", "key-H", "key-Esc", "key-Space"]),

@@ -11,7 +11,7 @@ Catcher is a menu bar and tray app for macOS, Windows and Linux. Dictate into th
 | Hold Caps Lock | Use the [editing shortcuts](#keyboard) |
 | Tap Caps Lock | Escape |
 
-Shortcuts start **off**. Enable them in Settings for the current session. Linux uses an optional system-wide keyd configuration for Caps Lock.
+Shortcuts start **off**. Enable them in Settings. The next Mac release remembers your choices across launches. Windows and Linux shortcuts are session-only. Linux uses an optional system-wide keyd configuration for Caps Lock.
 
 [**0.0.2**](https://github.com/apotenza92/catcher/releases/tag/v0.0.2) introduces the Linen app icon. Look for a simple monochrome net in the menu bar or system tray.
 
@@ -37,7 +37,9 @@ Already installed through Homebrew? Quit Catcher and run `brew upgrade --cask ap
 
 ### Mac updates
 
-Starting with the next stable release, Catcher checks for updates through Sparkle and downloads and installs signed stable updates automatically. Use **Check for Updates…** in the menu bar to check manually. Versions 0.0.1 and 0.0.2 need one manual or Homebrew upgrade first.
+Starting with the next stable release, Catcher checks for updates through Sparkle and downloads and installs signed stable updates automatically. Use **Check for Updates…** in the menu bar to check manually, or change **Automatically install updates** in Settings → General. Versions 0.0.1 and 0.0.2 need one manual or Homebrew upgrade first.
+
+Use **Settings → General → Launch at login** to start the Mac app in the menu bar with your saved shortcuts. **Stop all shortcuts** pauses them until the next launch. Toggle individual shortcuts off to disable them permanently.
 
 **Catcher Dev** is a separate local app without Sparkle. It keeps its own settings, drafts and recordings in `~/Library/Application Support/Catcher Dev`. Grant Accessibility and Microphone access separately. Run shortcuts in only one copy at a time.
 

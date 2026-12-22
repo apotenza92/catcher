@@ -65,7 +65,9 @@ pub fn run(spec: AppSpec<super::State>) {
             #[cfg(target_os = "macos")]
             let state = {
                 let mut state = state;
-                if std::env::args_os().any(|arg| arg == "--start-hyper")
+                state.refresh_startup();
+                if (std::env::args_os().any(|arg| arg == "--start-hyper")
+                    || crate::startup::wanted(crate::startup::HYPER))
                     && let Err(message) = state.keys.start(state.handle.clone())
                 {
                     state.page = super::Page::Keyboard;
@@ -89,7 +91,15 @@ pub fn run(spec: AppSpec<super::State>) {
     #[cfg(not(windows))]
     app.handle().update(|s, _| {
         for (flag, capture) in [("--quick", true), ("--voice", false)] {
-            if std::env::args_os().any(|arg| arg == flag) {
+            let requested = std::env::args_os().any(|arg| arg == flag);
+            #[cfg(target_os = "macos")]
+            let requested = requested
+                || crate::startup::wanted(if capture {
+                    crate::startup::QUICK
+                } else {
+                    crate::startup::VOICE
+                });
+            if requested {
                 s.toggle_space(capture);
             }
         }
@@ -116,6 +126,10 @@ pub fn run(spec: AppSpec<super::State>) {
         TrayEvent::Menu(id) if id == "open" => {
             handle.update(|s, _| {
                 s.page = super::Page::General;
+                #[cfg(target_os = "macos")]
+                {
+                    s.refresh_startup();
+                }
                 s.keys.refresh()
             });
             handle.open();
@@ -132,6 +146,7 @@ pub fn run(spec: AppSpec<super::State>) {
             let app = {
                 // Accessory apps have no default Finder reopen behaviour.
                 app.accessory().on_reopen(|state, _, _| {
+                    state.refresh_startup();
                     if let Some(handle) = &state.handle {
                         handle.open();
                     }
