@@ -1,7 +1,7 @@
 """Blender 5.2: blender -b -t 6 -P scripts/model-icon.py -- 1024"""
 import bpy as b
 from mathutils import Vector as V
-from math import sin, cos, pi, sqrt, radians
+from math import sin, cos, pi, radians
 from pathlib import Path
 import sys
 
@@ -32,11 +32,12 @@ def light(pos, power, width, color):
     o.rotation_euler = (-V(pos)).to_track_quat('-Z','Y').to_euler()
     o.data.energy, o.data.shape, o.data.size, o.data.color = power, 'DISK', width, color
 
-light((-55,60,95), 188000, 95, (1,.94,.86))
+light((-40,60,95), 188000, 95, (1,.94,.86))
 light((65,-28,65), 48000, 95, (.83,.91,1))
 light((0,65,-40), 48000, 65, (1,.91,.8))
 
-def mat(name, rgb, metal=0, rough=.38):
+def mat(name, color, metal=0, rough=.38):
+    rgb = tuple((int(color[i:i+2], 16) / 255)**2.2 for i in (0, 2, 4))
     m = b.data.materials.new(name)
     m.use_nodes = True
     node = m.node_tree.nodes.get('Principled BSDF')
@@ -45,21 +46,20 @@ def mat(name, rgb, metal=0, rough=.38):
     node.inputs['Roughness'].default_value = rough
     return m
 
-silver = mat('Champagne',(.9,.67,.39),.58,.32)
-brass = mat('Antique gold',(.78,.44,.17),.57,.33)
-wood = mat('Petrol enamel',(.048,.16,.18),.2,.32)
-silk = mat('Petrol silk',(.022,.109,.122),.08,.58)
-cord = mat('Woven silk',(.34,.61,.56),.14,.44)
-ink = mat('Bronze',(.105,.045,.018),.28,.43)
-amber = mat('Copper silk',(.95,.215,.022),.2,.39)
-honey = mat('Burnished copper',(.81,.17,.022),.16,.42)
-vein = mat('Wing veins',(.53,.125,.021),.2,.43)
-edge = mat('Gilded edges',(.95,.52,.13),.45,.34)
+frame = mat('Bronzed rim','564634',.43,.32)
+brass = mat('Antique gold','a57740',.43,.33)
+wood = mat('Walnut','815335',.2,.32)
+cord = mat('Linen','66513c',.14,.44)
+ink = mat('Bronze','322815',.28,.43)
+amber = mat('Copper silk','b35319',.2,.39)
+honey = mat('Burnished copper','89330d',.16,.42)
+vein = mat('Wing veins','68290d',.2,.43)
+edge = mat('Gilded edges','fdbb6f',.45,.34)
 
 def tube(name, points, radius, material, loop=False):
     c = b.data.curves.new(name,'CURVE')
     c.dimensions='3D'
-    c.bevel_depth=radius
+    c.bevel_depth=radius * (1.1 if name in ("Vein","Leading edge","Margin","Antenna") else 1)
     c.bevel_resolution=4
     c.use_fill_caps=True
     s=c.splines.new('POLY')
@@ -84,37 +84,42 @@ def shape(name, points, faces, material):
     return obj
 
 # Local coordinates around the hoop. The handle follows the hoop's major axis.
-centre=V((4,10,0))
-u=V((1,1,0)).normalized()
-axis=V((.625,-.625,-.42)).normalized()
+centre=V((1,9,0))
+u=V((cos(radians(53)),sin(radians(53)),0))
+axis=V((u.y,-u.x,-.45/.625/2**.5)).normalized()
 v=u.cross(axis)
-def basket(t, angle, inset=0):
-    r=24*sqrt(max(0,1-t*t))*(1-.10*t)-inset
-    return centre+axis*43*t + (u*cos(angle)+v*sin(angle))*r
+def basket(t, angle):
+    r=24 * max(0,1-t*t)**.55 * (1-.2*t)
+    sag=V((sin(radians(8))-.1*cos(radians(8)), -cos(radians(8))-.1*sin(radians(8)), 0))
+    return centre + axis*39*t + (u*cos(angle)+v*sin(angle))*r + sag*4*t*t
 
-tube('Hoop',[basket(0,i*pi/96) for i in range(192)],2.35,silver,True)
+tube('Hoop',[basket(0,i*pi/96) for i in range(192)],2.35,frame,True)
 def shaft(a,z,r,m):
     tube('Handle',[centre-u*a,centre-u*z],r,m)
-shaft(23,55,2.25,silver)
+shaft(23,55,2.25,frame)
 shaft(29,54,3.25,wood)
 for a,z in [(26,30),(53,55),(31,31.6),(51.5,52.1)]:
     shaft(a,z,3.35,brass)
 b.ops.mesh.primitive_uv_sphere_add(radius=3.24,location=centre-u*54.8)
 b.context.object.data.materials.append(brass)
 
-n=96
-points=[basket(sin(j*pi/128),i*2*pi/n) for j in range(65) for i in range(n)]
-faces=[(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for i in range(n) for j in range(64)]
-shape('Net lining',points,faces,silk)
-for i in range(10):
-    for direction in [-1,1]:
-        tube('Diamond weave',[basket(sin(j*pi/200),i*pi/5+direction*j*.022) for j in range(101)],.68,cord)
+# The background shows through the open weave, including inside the hoop.
+for strand in range(10):
+    a = strand*pi/5
+    tube('Cord',[basket(sin(pi*j/200),a) for j in range(101)],.54,cord)
+    radial = u*cos(a)+v*sin(a)
+    tube('Binding',[basket(0,a)+2.42*(radial*cos(k*pi/16)+axis*sin(k*pi/16))
+                    for k in range(32)],.34,cord,True)
+for layer in range(1,4):
+    tube('Cord',[basket(sin(layer*pi/8),j*pi/60) for j in range(120)],.54,cord,True)
+b.ops.mesh.primitive_uv_sphere_add(radius=.78,location=basket(1,0))
+b.context.object.data.materials.append(cord)
 
 # Each forewing and hindwing is a cupped, tapered surface. Veins follow
 # the same curvature as the membrane and converge at the thorax.
 def wing(x,y,z=0):
-    a=radians(-37)
-    return V((-23.4+x*cos(a)-y*sin(a),23.8+x*sin(a)+y*cos(a),13+z+.12*x))
+    a=radians(-45)
+    return V((-25,23,17)) + 1.1*V((.83*x*cos(a)-y*sin(a),.83*x*sin(a)+y*cos(a),z+.12*x+.17*abs(x)))
 
 def membrane(side, front, r, t):
     if front:
@@ -147,15 +152,15 @@ for side in [-1,1]:
         tube('Margin',[surface(1,2*j/cols-1) for j in range(cols+1)],.18,edge)
         for t in [-.74,-.38,.04,.46,.8]:
             tube('Vein',[surface(i/rows,t+.12*sin(pi*i/rows))+V((0,0,.035)) for i in range(rows+1)],.086,vein)
-    tube('Antenna',[wing(side*(.5+3.2*(i/20)**2),3+i*.29,1+i*.12) for i in range(21)],.16,silver)
-    b.ops.mesh.primitive_uv_sphere_add(radius=.32,location=wing(side*3.7,8.8,3.4))
+    tube('Antenna',[wing(side*(.5+3.2*(i/20)**2),3+i*.29,1+i*.12) for i in range(21)],.16,frame)
+    b.ops.mesh.primitive_uv_sphere_add(radius=.352,location=wing(side*3.7,8.8,3.4))
     b.context.object.data.materials.append(brass)
 
 def body(y,z,w,length,m):
     b.ops.mesh.primitive_uv_sphere_add(location=wing(0,y,z))
     obj=b.context.object
-    obj.rotation_euler.z=radians(-37)
-    obj.scale=(w,length,w)
+    obj.rotation_euler.z=radians(-45)
+    obj.scale=(1.1*w,1.1*length,1.1*w)
     obj.data.materials.append(m)
     for f in obj.data.polygons:
         f.use_smooth=True
