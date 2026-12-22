@@ -35,12 +35,13 @@ struct Panel {
     draft: TextEdit,
     files: Vec<std::path::PathBuf>,
     hovered_file: Option<usize>,
-    previews: std::collections::HashMap<std::path::PathBuf, attachments::Preview>,
+    previews: std::collections::HashMap<std::path::PathBuf, Option<attachments::Preview>>,
     #[cfg(feature = "speech")]
     autosave: history::Draft,
     target: usize,
     status: String,
 }
+const ATTACHMENT_HEIGHT: f32 = 72.;
 const HUD_SIZE: (f32, f32) = (460., 110.);
 pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
     let mut create = |voice: bool| {
@@ -67,7 +68,11 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
             display: DisplayTarget::UnderPointer,
             placement: Some(position::BOTTOM),
             prewarm: !voice,
-            input: OverlayInput::All,
+            input: if cfg!(target_os = "macos") && !voice {
+                OverlayInput::Regions
+            } else {
+                OverlayInput::All
+            },
             keys: if voice {
                 KeyPolicy::None
             } else {
@@ -315,15 +320,40 @@ fn register_drop(window: &OverlayHandle<Panel>) {
 }
 
 impl Panel {
+    // Keep the Metal drawable at the same height when the first or last
+    // attachment changes. Only the painted panel participates in hit testing.
+    fn surface(&self) -> (rune::OverlayPlacement, f32, f32) {
+        let visible = self.position.placement(self.bounds);
+        if !cfg!(target_os = "macos") || self.voice || !self.files.is_empty() {
+            return (visible, 0., 0.);
+        }
+        let reserve = ATTACHMENT_HEIGHT;
+        let full = self
+            .position
+            .placement((self.bounds.0, self.bounds.1 + reserve));
+        let above = match (visible, full) {
+            (
+                rune::OverlayPlacement::Rect { y, .. },
+                rune::OverlayPlacement::Rect { y: outer, .. },
+            ) => (y - outer).clamp(0., reserve),
+            _ => reserve,
+        };
+        (full, above, reserve - above)
+    }
     fn text_limit(&self) -> f32 {
         // Vertical padding, row gap and footer.
-        (self.position.max_height() - 54. - if self.files.is_empty() { 0. } else { 72. }).max(56.)
+        let reserve = if !self.voice && (cfg!(target_os = "macos") || !self.files.is_empty()) {
+            ATTACHMENT_HEIGHT
+        } else {
+            0.
+        };
+        (self.position.max_height() - 54. - reserve).max(56.)
     }
     fn open(&mut self, tx: &mut Tx) {
         self.visible = true;
         let w = self.window.as_ref().unwrap();
         self.position.refresh();
-        w.set_placement(Some(self.position.placement(self.bounds)));
+        w.set_placement(Some(self.surface().0));
         w.show();
         w.after_presented(|p, _, _| {
             if p.visible
@@ -335,7 +365,7 @@ impl Panel {
                 }
                 p.position
                     .locate(|point| w.screen_to_local(point), p.bounds);
-                w.set_placement(Some(p.position.placement(p.bounds)));
+                w.set_placement(Some(p.surface().0));
             }
         });
         if !self.voice {
@@ -371,7 +401,7 @@ impl Panel {
         let (display, _) = self.position.reset();
         if let Some(w) = &self.window {
             w.set_display(display);
-            w.set_placement(Some(self.position.placement(self.bounds)));
+            w.set_placement(Some(self.surface().0));
         }
     }
     fn load_previews(&self, paths: &[std::path::PathBuf]) {
@@ -384,13 +414,13 @@ impl Panel {
         let paths = paths.to_vec();
         std::thread::spawn(move || {
             for path in paths {
-                if let Some(preview) = attachments::preview(&path) {
-                    window.update(move |p, _| {
-                        if p.files.contains(&path) {
-                            p.previews.insert(path, preview);
-                        }
-                    });
-                }
+                let preview = attachments::preview(&path);
+                window.update(move |p, tx| {
+                    if p.files.contains(&path) {
+                        p.previews.insert(path, preview);
+                        tx.instant();
+                    }
+                });
             }
         });
     }
@@ -560,12 +590,12 @@ fn grip(dim: Color) -> El {
             if d.phase == rune::Phase::Up && !p.voice {
                 tx.focus("entry", true);
             }
-            if let Some((display, _)) = p.position.drag(d, p.bounds)
+            if let Some((display, _)) = p.position.drag(d, p.bounds, p.surface().1)
                 && let Some(w) = &p.window
             {
                 tx.request_urgent_frame();
                 w.set_display(display);
-                w.set_placement(Some(p.position.placement(p.bounds)));
+                w.set_placement(Some(p.surface().0));
             }
         })
         .hit()
@@ -694,7 +724,7 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                 if p.visible
                     && let Some(window) = &p.window
                 {
-                    window.set_placement(Some(p.position.placement(p.bounds)));
+                    window.set_placement(Some(p.surface().0));
                 }
             }
         })
@@ -745,14 +775,14 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         }
         let mut strip = row()
             .key("attachments")
-            .h(66.)
+            .h(ATTACHMENT_HEIGHT - 6.)
             .items_center()
             .gap(5.)
             .scroll_x()
             .scroll_x_wheel(true);
         for (i, path) in p.files.iter().enumerate() {
             let name = attachments::name(path);
-            let (preview, width, left, top) = if let Some(image) = p.previews.get(path) {
+            let (preview, width, left, top) = if let Some(Some(image)) = p.previews.get(path) {
                 let side = attachments::SIDE as f32;
                 // Anchor to the painted image, excluding any letterboxing.
                 let right = (side + image.width) / 2.;
@@ -763,6 +793,10 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                     right - 13.,
                     (top - 6.).max(0.),
                 )
+            } else if !p.previews.contains_key(path) && attachments::is_image(path) {
+                // Keep the thumbnail slot stable while the background decoder runs.
+                let side = attachments::SIDE as f32;
+                (el().size(side, side), side, side - 13., 0.)
             } else {
                 let width = (name.chars().count() as f32 * 8. + 8.).clamp(60., 280.);
                 (label(&name, fg), width, width - 12., 5.)
@@ -821,7 +855,7 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         }
         panel = panel.child(strip);
     }
-    panel
+    let panel = panel
         .child(prompt)
         .on_drop_files(Panel::attach)
         .on_key_preview(|p: &mut Panel, e, tx| {
@@ -854,7 +888,18 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                         .fill(fg)
                         .hover_fill(fg.mix(bg, 0.12)),
                 ),
-        )
+        );
+    if cfg!(target_os = "macos") {
+        let (_, above, below) = p.surface();
+        col()
+            .key("compose-surface")
+            .w_full()
+            .child(el().h(above))
+            .child(panel.hit())
+            .child(el().h(below))
+    } else {
+        panel
+    }
 }
 
 /// Exercise both native surfaces without global bindings, model setup or a microphone.
@@ -1055,6 +1100,12 @@ mod tests {
             rt.frame(0.02);
             assert!(rt.state.draft.text.contains("plain"));
             let after_text = rt.state.draft.text.clone();
+            #[cfg(target_os = "macos")]
+            let initial_surface = {
+                assert!(!rt.hit_regions().is_empty());
+                assert!(rt.hit_regions().iter().all(|r| r[1] >= ATTACHMENT_HEIGHT));
+                rt.find("compose-surface").unwrap()
+            };
             let file = std::fs::canonicalize("assets/hicolor/16.png").unwrap();
             rt.paste_content(
                 rune::ClipboardContent::new("not a path in the prompt").with_files([file.clone()]),
@@ -1071,7 +1122,7 @@ mod tests {
             );
             let preview = attachments::preview(&rt.state.files[1]).unwrap();
             rt.update(move |p, _| {
-                p.previews.insert(p.files[1].clone(), preview);
+                p.previews.insert(p.files[1].clone(), Some(preview));
             });
             rt.frame(0.02);
             assert!(rt.find("attachments").unwrap().1 < rt.find("entry").unwrap().1);
@@ -1080,6 +1131,8 @@ mod tests {
             rt.drop_files(vec![file, second], Some(at));
             rt.frame(0.02);
             assert_eq!(rt.state.files.len(), 3);
+            #[cfg(target_os = "macos")]
+            assert_eq!(rt.find("compose-surface").unwrap(), initial_surface);
             assert_eq!(rt.state.draft.text, after_text);
             assert_eq!(attachments::restore(), rt.state.files);
             for remaining in (0..3).rev() {
@@ -1100,6 +1153,8 @@ mod tests {
                 rt.frame(0.02);
                 assert!(rt.state.hovered_file.is_none());
             }
+            #[cfg(target_os = "macos")]
+            assert_eq!(rt.find("compose-surface").unwrap(), initial_surface);
             assert!(attachments::restore().is_empty());
             attachments::cleanup_test_files();
             rt.update(move |p, _| p.draft = TextEdit::new(&original));

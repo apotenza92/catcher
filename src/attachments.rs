@@ -119,11 +119,18 @@ pub struct Preview {
     pub width: f32,
     pub height: f32,
 }
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif"
+            )
+        })
+}
 pub fn preview(path: &Path) -> Option<Preview> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")
-        || path.metadata().ok()?.len() > 32 * 1024 * 1024
-    {
+    if !is_image(path) || path.metadata().ok()?.len() > 32 * 1024 * 1024 {
         return None;
     }
     let bytes = fs::read(path).ok()?;

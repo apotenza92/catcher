@@ -207,10 +207,12 @@ impl Position {
         &mut self,
         d: &mut Drag,
         size: (f32, f32),
+        top_inset: f32,
     ) -> Option<(DisplayTarget, OverlayPlacement)> {
         if d.phase == Phase::Down {
             self.magnet = None;
-            d.set_data_xy(d.window_point());
+            let [x, y] = d.window_point();
+            d.set_data_xy([x, y - top_inset]);
             self.start = self.current.clone();
             self.screens = rune::displays().into_iter().map(Screen::from).collect();
             return None;
