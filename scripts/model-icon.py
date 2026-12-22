@@ -84,14 +84,14 @@ def shape(name, points, faces, material):
     return obj
 
 # Local coordinates around the hoop. The handle follows the hoop's major axis.
-centre=V((1,9,0))
-u=V((cos(radians(53)),sin(radians(53)),0))
+centre=V((4,6,0))
+u=V((cos(radians(48)),sin(radians(48)),0))
 axis=V((u.y,-u.x,-.45/.625/2**.5)).normalized()
 v=u.cross(axis)
 def basket(t, angle):
     r=24 * max(0,1-t*t)**.55 * (1-.2*t)
-    sag=V((sin(radians(8))-.1*cos(radians(8)), -cos(radians(8))-.1*sin(radians(8)), 0))
-    return centre + axis*39*t + (u*cos(angle)+v*sin(angle))*r + sag*4*t*t
+    sag=V((sin(radians(3))-.1*cos(radians(3)), -cos(radians(3))-.1*sin(radians(3)), 0))
+    return centre + axis*41*t + (u*cos(angle)+v*sin(angle))*r + sag*7*t*t
 
 tube('Hoop',[basket(0,i*pi/96) for i in range(192)],2.35,frame,True)
 def shaft(a,z,r,m):
@@ -118,8 +118,8 @@ b.context.object.data.materials.append(cord)
 # Each forewing and hindwing is a cupped, tapered surface. Veins follow
 # the same curvature as the membrane and converge at the thorax.
 def wing(x,y,z=0):
-    a=radians(-45)
-    return V((-25,23,17)) + 1.1*V((.83*x*cos(a)-y*sin(a),.83*x*sin(a)+y*cos(a),z+.12*x+.17*abs(x)))
+    a=radians(-38)
+    return V((-24,21,17)) + 1.1*V((.83*x*cos(a)-y*sin(a),.83*x*sin(a)+y*cos(a),z+.12*x+.17*abs(x)))
 
 def membrane(side, front, r, t):
     if front:
@@ -159,7 +159,7 @@ for side in [-1,1]:
 def body(y,z,w,length,m):
     b.ops.mesh.primitive_uv_sphere_add(location=wing(0,y,z))
     obj=b.context.object
-    obj.rotation_euler.z=radians(-45)
+    obj.rotation_euler.z=radians(-38)
     obj.scale=(1.1*w,1.1*length,1.1*w)
     obj.data.materials.append(m)
     for f in obj.data.polygons:
