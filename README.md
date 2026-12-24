@@ -13,7 +13,7 @@ Catcher is a menu bar and tray app for macOS, Windows and Linux. Dictate into th
 
 Shortcuts start **off**. Enable them in Settings. The Mac app remembers your choices across launches. Windows and Linux shortcuts are session-only. Linux uses an optional system-wide keyd configuration for Caps Lock.
 
-[**0.0.3**](https://github.com/apotenza92/catcher/releases/tag/v0.0.3) adds attachments and Hermes to Quick Capture, plus launch at login and automatic updates on Mac.
+[**0.0.4**](https://github.com/apotenza92/catcher/releases/tag/v0.0.4) fixes sending to Hermes on Mac and keeps status messages out of the Quick Capture app picker.
 
 ## Install
 
