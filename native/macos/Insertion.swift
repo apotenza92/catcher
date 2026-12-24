@@ -173,10 +173,6 @@ func captureDraft() -> Int32 {
     guard let target = Int(CommandLine.arguments.last ?? ""), bundles.indices.contains(target),
           let draft = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
           !draft.isEmpty || !files.isEmpty, AXIsProcessTrusted() else { return 1 }
-    var mainTab: AXUIElement?
-    func destinationSelected() -> Bool {
-        target != 3 || mainTab.map(hermesSelected) == true
-    }
     let expected = draft.isEmpty ? files[0].lastPathComponent : draft
     let board = NSPasteboard.general
     let initialChange = board.changeCount
@@ -268,6 +264,12 @@ func captureDraft() -> Int32 {
     guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundle else { return 1 }
     let pid = app.processIdentifier
     let ax = AXUIElementCreateApplication(pid)
+    var hermesChat: HermesChat?
+    func destinationSelected() -> Bool {
+        guard target == 3 else { return true }
+        guard let window = attribute(ax, kAXFocusedWindowAttribute) else { return false }
+        return hermesChat?.isSelected(in: window as! AXUIElement) == true
+    }
     AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     for _ in 0..<300 {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 1 }
@@ -297,16 +299,17 @@ func captureDraft() -> Int32 {
     }
     if cold || target == 0 { wait(0.2) }
     if target == 3 {
+        let zone = ProcessInfo.processInfo.environment["CATCHER_HERMES_ZONE"]
         for _ in 0..<60 {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, unchanged() else { return 1 }
             if let window = attribute(ax, kAXFocusedWindowAttribute),
-               let tab = hermesCurrentTab(window as! AXUIElement) {
-                mainTab = tab
+               let chat = HermesChat.current(in: window as! AXUIElement, zone: zone) {
+                hermesChat = chat
                 break
             }
             wait(0.1)
         }
-        guard mainTab != nil else { return 1 }
+        guard hermesChat != nil else { return 1 }
     } else if !chord(kVK_ANSI_N, pid, option: target == 0) { return 1 }
     // Let the New Chat event dispatch before probing. Both apps may reuse
     // the same accessibility node when already showing a blank chat.
@@ -314,11 +317,13 @@ func captureDraft() -> Int32 {
     for attempt in 0..<160 {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 1 }
         defer { wait(attempt < 10 ? 0.015 : 0.05) }
-        guard destinationSelected() else { continue }
+        guard destinationSelected(), unchanged() else { return 1 }
         let focusedField = editable(pid)
-        if target == 3, attempt % 10 == 0, focusedField == nil,
+        if target == 3, attempt % 10 == 0,
+           focusedField.flatMap({ attribute($0, kAXDescriptionAttribute) as? String }) != "Message Hermes",
            let window = attribute(ax, kAXFocusedWindowAttribute) {
             focusHermesComposer(window as! AXUIElement)
+            continue
         }
         if target == 1, attempt % 6 == 0,
            focusedField == nil,
@@ -341,7 +346,7 @@ func captureDraft() -> Int32 {
                   !controls.busy, destinationSelected() else { return 1 }
         }
         if draft.isEmpty { return pasteFiles(pid, field) }
-        guard unchanged(),
+        guard unchanged(), destinationSelected(),
               let current = editable(pid), CFEqual(field, current),
               chord(kVK_ANSI_V, pid) else { return 1 }
         for attempt in 0..<36 {

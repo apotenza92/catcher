@@ -28,5 +28,7 @@ jobs:
           scripts/build-macos.sh
           swiftc native/macos/HyperKey.swift tests/HyperKeyTests.swift -o "$RUNNER_TEMP/hyper-tests"
           "$RUNNER_TEMP/hyper-tests"
+          swiftc native/macos/Hermes.swift tests/HermesTests.swift -o "$RUNNER_TEMP/hermes-tests"
+          "$RUNNER_TEMP/hermes-tests"
       - if: runner.os != 'macOS'
         run: cargo build --locked

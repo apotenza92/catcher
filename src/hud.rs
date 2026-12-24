@@ -544,22 +544,20 @@ impl Panel {
                         && let Some(w) = window
                     {
                         w.update(move |p, _| {
-                            // A late failure must not steal focus from the destination.
-                            if !p.visible && p.draft.text.is_empty() && p.files.is_empty() {
-                                p.draft = TextEdit::new(&draft);
-                                p.status = "Check destination".into();
-                            }
-                            #[cfg(feature = "speech")]
-                            p.parent.update(|s, _| {
-                                if s.speech.stop.is_none() {
-                                    s.hud_notice("Check destination");
-                                }
-                            });
+                            p.restore_unconfirmed(target, &draft);
                         });
                     }
                 });
             },
         );
+    }
+
+    fn restore_unconfirmed(&mut self, target: usize, draft: &str) {
+        // Keep the result in History. Never take focus or replace a newer draft.
+        if !self.visible && self.draft.text.is_empty() && self.files.is_empty() {
+            self.target = target;
+            self.draft = TextEdit::new(draft);
+        }
     }
 }
 fn label(s: &str, c: Color) -> El {
@@ -755,19 +753,15 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         .max_h(p.text_limit())
         .scroll(rune::ScrollSpec::default())
         .child(editor);
-    let prompt = prompt_row(viewport, dim);
-    let mut footer = row().items_center().gap(6.);
-    if save_error || !p.status.is_empty() {
-        footer = footer.child(label(
-            if save_error {
-                "Draft save failed"
-            } else {
-                &p.status
-            },
-            dim,
-        ));
-    }
     let mut panel = panel;
+    if save_error || !p.status.is_empty() {
+        let error = if save_error {
+            "Draft save failed"
+        } else {
+            &p.status
+        };
+        panel = panel.child(label(error, dim).key("capture-error"));
+    }
     let action = capture::ACTION;
     if !p.files.is_empty() {
         let mut strip = row()
@@ -853,7 +847,7 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         panel = panel.child(strip);
     }
     let panel = panel
-        .child(prompt)
+        .child(prompt_row(viewport, dim))
         .on_drop_files(Panel::attach)
         .on_key_preview(|p: &mut Panel, e, tx| {
             if p.route_key(e, tx) {
@@ -877,7 +871,9 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
             }
         })
         .child(
-            footer
+            row()
+                .items_center()
+                .gap(6.)
                 .child(picker::strip::<Panel>(p.target, fg))
                 .child(el().grow(1.))
                 .child(
@@ -965,30 +961,69 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    fn test_panel(app: &App<State>, voice: bool) -> Panel {
+        Panel {
+            appearance: Default::default(),
+            parent: app.handle(),
+            window: None,
+            voice,
+            visible: true,
+            recording: voice,
+            live: String::new(),
+            levels: [0.; 8],
+            bounds: HUD_SIZE,
+            position: Default::default(),
+            draft: TextEdit::new("draft"),
+            files: vec![],
+            hovered_file: None,
+            previews: Default::default(),
+            #[cfg(feature = "speech")]
+            autosave: Default::default(),
+            target: 0,
+            status: if voice { "Listening" } else { "" }.into(),
+        }
+    }
+
+    #[test]
+    fn capture_errors_keep_the_picker_clear_and_recover_the_draft() {
+        let app = App::new(AppSpec::new("Test", (750., 640.), State::default, ui::view));
+        let mut panel = test_panel(&app, false);
+        panel.close();
+        panel.draft = TextEdit::new("");
+        panel.restore_unconfirmed(3, "recover this");
+        assert!(!panel.visible);
+        assert!(panel.status.is_empty());
+        assert_eq!(panel.draft.text, "recover this");
+        assert_eq!(panel.target, 3);
+        panel.restore_unconfirmed(0, "late result");
+        assert_eq!(panel.draft.text, "recover this");
+        assert_eq!(panel.target, 3);
+        panel.visible = true;
+        panel.draft = TextEdit::new("");
+        panel.restore_unconfirmed(0, "late result");
+        assert!(panel.draft.text.is_empty());
+        let mut rt = Runtime::new(panel, view, (HUD_SIZE.0, 720.), Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.find("capture-error").is_none());
+        let positions = |rt: &Runtime<Panel>| capture::APPS.map(|name| rt.find(name).unwrap().0);
+        let before = positions(&rt);
+        rt.update(|p, tx| {
+            p.files.push(std::path::PathBuf::new());
+            p.send(tx);
+            tx.settle();
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.status, "Missing file");
+        assert!(rt.find("capture-error").unwrap().1 < rt.find("entry").unwrap().1);
+        assert_eq!(positions(&rt), before);
+        assert!(before[3] < rt.find("send").unwrap().0);
+    }
+
     #[test]
     fn compact_panels_preserve_input_and_keep_settings_out() {
         let app = App::new(AppSpec::new("Test", (750., 640.), State::default, ui::view));
         for voice in [false, true] {
-            let panel = Panel {
-                appearance: Default::default(),
-                parent: app.handle(),
-                window: None,
-                voice,
-                visible: true,
-                recording: voice,
-                live: String::new(),
-                levels: [0.; 8],
-                bounds: HUD_SIZE,
-                position: Default::default(),
-                draft: TextEdit::new("draft"),
-                files: vec![],
-                hovered_file: None,
-                previews: Default::default(),
-                #[cfg(feature = "speech")]
-                autosave: Default::default(),
-                target: 0,
-                status: if voice { "Listening" } else { "" }.into(),
-            };
+            let panel = test_panel(&app, voice);
             let size = (HUD_SIZE.0, 720.);
             let mut rt = Runtime::new(
                 panel,

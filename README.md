@@ -67,9 +67,9 @@ Dictation plays the system alert when recording starts and stops, including canc
 
 Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app directly in the order above. Command + P or Alt + P in the typing HUD resets it to bottom centre. Windows also accepts Ctrl for these shortcuts. These keys are local to Quick Capture.
 
-**Send** (Enter) requests a new conversation in T3 Code, ChatGPT or Claude. T3 Code uses New Thread Without Project. Hermes uses its current chat and never opens a new one. To limit Hermes to a named zone, put its exact name on one line in a file called `hermes-zone` beside Catcher’s `appearance` file. Leave that zone selected and the composer empty.
+**Send** (Enter) requests a new conversation in T3 Code, ChatGPT or Claude. T3 Code uses New Thread Without Project. Hermes uses its current chat and never opens a new one. To limit Hermes to a named zone, put its exact name on one line in a file called `hermes-zone` beside Catcher’s `appearance` file. Leave that zone selected and the composer empty. On Mac, keep the Chats sidebar visible for a conversation with its own title so Catcher can verify the active device. The main Hermes chat also works with the sidebar hidden.
 
-Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If you see **Check destination**, inspect the conversation before retrying. An app may have sent the message without exposing the confirmation to Catcher. English control labels are required.
+Catcher uses macOS Accessibility, Windows UI Automation or Linux AT-SPI to confirm the focused composer, paste the draft and submit it. Keep the destination in focus. If Catcher can’t confirm a send, it keeps the draft and marks the submission **Unconfirmed** in History. Inspect the conversation before retrying to avoid sending twice. English control labels are required.
 
 ### Attachments
 
