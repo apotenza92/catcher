@@ -20,7 +20,7 @@ Shortcuts start **off**. Enable them in Settings. The Mac app remembers your cho
 Download a [release](https://github.com/apotenza92/catcher/releases/latest) for your computer.
 
 - **macOS 14.4 or later** — extract the arm64 (Apple silicon) or x64 (Intel) zip and move Catcher to Applications. Both Mac builds are signed and notarized.
-- **Windows 11 x64** — extract the zip and run `catcher.exe`. The Windows package is unsigned.
+- **Windows 11 x64** — extract the zip and run `catcher.exe`. Dictation needs a processor with AVX2. The Windows package is unsigned.
 - **Linux x64** — extract the archive built on Ubuntu 24.04, then run `./install.sh` from the extracted Catcher folder. See the Linux section for desktop dependencies.
 
 Open Settings from the net icon and enable the shortcuts you want. Catcher downloads a dictation model on first launch if needed. Audio and text history stay on disk until you delete them.

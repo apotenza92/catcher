@@ -1,0 +1,4 @@
+# The speech library otherwise targets the CPU that builds it. Release builds
+# then crash with an illegal instruction on other computers. This keeps AVX2.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF"

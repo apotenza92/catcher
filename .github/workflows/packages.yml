@@ -55,6 +55,16 @@ jobs:
               tar czf dist/linux-x64.tar.gz Catcher
               ;;
           esac
+      - name: Check that the app runs on CPUs without AVX-512
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=Catcher/catcher
+          [ "$RUNNER_OS" = Windows ] && app=Catcher/catcher.exe
+          count=$(objdump -d --no-show-raw-insn "$app" | grep -c zmm || true)
+          echo "$count AVX-512 instructions"
+          test "$count" = 0
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
