@@ -79,7 +79,10 @@ impl Keyboard {
                             return;
                         }
                         match message.as_str() {
-                            "capture" => s.quick(tx),
+                            "capture" => {
+                                crate::windows_keys::allow_foreground();
+                                s.quick(tx)
+                            }
                             "voice" => s.dictate_global(),
                             #[cfg(feature = "speech")]
                             "cancel" => s.cancel_dictation(),

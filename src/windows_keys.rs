@@ -130,6 +130,14 @@ fn key(vk: u16, up: bool) -> INPUT {
         },
     }
 }
+// Windows only lets the process behind the latest input bring a window forward.
+// The shortcut belongs to the keyboard worker, so send an empty mouse event first.
+pub fn allow_foreground() {
+    send(&[INPUT {
+        r#type: INPUT_MOUSE,
+        ..Default::default()
+    }]);
+}
 // Paste at the cursor in the foreground app.
 pub fn paste() -> bool {
     // The dictation shortcut may still be held. Other modifiers would change the paste.

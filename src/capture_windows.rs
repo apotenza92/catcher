@@ -425,6 +425,7 @@ fn raise(hwnd: HWND) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         if GetForegroundWindow() != hwnd {
+            crate::windows_keys::allow_foreground();
             let _ = SetForegroundWindow(hwnd);
         }
     }
