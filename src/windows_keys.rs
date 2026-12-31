@@ -80,7 +80,7 @@ fn allowed(games: &HashSet<String>) -> isize {
     if safe && work { hwnd as isize } else { 0 }
 }
 
-#[cfg(feature = "speech")]
+#[cfg(any(feature = "speech", test))]
 fn game_running(games: &HashSet<String>) -> bool {
     !processes(|_, name| !games.contains(name))
 }
@@ -372,7 +372,7 @@ pub fn run() {
 
 // Identify a native edit control so later corrections in it can be learned.
 // Returns -1 while Catcher's own editor has focus.
-#[cfg(feature = "speech")]
+#[cfg(any(feature = "speech", test))]
 pub fn target() -> isize {
     unsafe {
         let mut gui = GUITHREADINFO {
@@ -404,7 +404,7 @@ pub fn target() -> isize {
 }
 // Insert at the cursor in use when the transcript is ready. Returns None if
 // nothing was pasted, or whether the field was seen to change.
-#[cfg(feature = "speech")]
+#[cfg(any(feature = "speech", test))]
 pub fn insert() -> Option<bool> {
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_null() || target() == -1 || game_running(&games()) {
@@ -466,4 +466,12 @@ pub fn dictated_field(original: isize) -> Option<String> {
         return None;
     }
     String::from_utf16(&buf[..len]).ok()
+}
+
+// Focus a field elsewhere during the pause, then check what arrived there.
+#[test]
+#[ignore]
+fn pastes_the_clipboard_at_the_cursor() {
+    std::thread::sleep(Duration::from_secs(2));
+    println!("insert: {:?}", insert());
 }

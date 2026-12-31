@@ -240,10 +240,7 @@ impl Handoff {
                     return true;
                 }
                 if attempt % 10 == 0 {
-                    if IsIconic(hwnd).as_bool() {
-                        let _ = ShowWindow(hwnd, SW_RESTORE);
-                    }
-                    let _ = SetForegroundWindow(hwnd);
+                    raise(hwnd);
                     let _ = field.SetFocus();
                 }
             }
@@ -270,6 +267,8 @@ impl Handoff {
         let deadline = Instant::now() + Duration::from_secs(if running { 25 } else { 60 });
         let doubled = format!("{seed}{seed}");
         let mut blocked: Option<Instant> = None;
+        let mut seen: Option<Instant> = None;
+        let mut raised = false;
         let (mut hwnd, mut field) = loop {
             // A failed attempt can leave the same prompt behind. Claude appends to it.
             if let Some(found) =
@@ -296,6 +295,14 @@ impl Handoff {
             }
             if Instant::now() >= deadline {
                 return None;
+            }
+            // Claude doesn't load its page until its window has been in front.
+            if !raised
+                && let Some(&hwnd) = windows(self.target).first()
+                && seen.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(1)
+            {
+                raised = true;
+                raise(hwnd);
             }
             pause(60);
         };
@@ -409,6 +416,17 @@ impl Handoff {
             stable = None;
         }
         None
+    }
+}
+
+fn raise(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        if GetForegroundWindow() != hwnd {
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
 }
 
