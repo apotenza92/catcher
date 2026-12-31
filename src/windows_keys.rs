@@ -261,6 +261,10 @@ impl Hook {
             && ((self.quick && win && !ctrl) || (self.voice && ctrl && !win))
         {
             self.space_held = true;
+            if win {
+                // Windows opens Start when Win is released without another key.
+                send(&[key(0xE8, false), key(0xE8, true)]);
+            }
             println!("{}", if win { "capture" } else { "voice" });
             return true;
         }
