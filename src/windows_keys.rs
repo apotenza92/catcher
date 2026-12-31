@@ -297,7 +297,11 @@ unsafe extern "system" fn callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         // SAFETY: WH_KEYBOARD_LL supplies a KBDLLHOOKSTRUCT for HC_ACTION.
         let e = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
         if e.flags & LLKHF_INJECTED == 0
-            && HOOK.with(|h| h.borrow_mut().as_mut().is_some_and(|h| h.event(e)))
+            // Another key can arrive while SendInput runs below this frame. Let it through.
+            && HOOK.with(|h| {
+                h.try_borrow_mut()
+                    .is_ok_and(|mut h| h.as_mut().is_some_and(|h| h.event(e)))
+            })
         {
             return 1;
         }
