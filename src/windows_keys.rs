@@ -37,6 +37,19 @@ const WORK: &[&str] = &[
     "explorer.exe",
     "obsidian.exe",
     "raycast.exe",
+    "ardia.exe",
+    "arc.exe",
+    "brave.exe",
+    "chrome.exe",
+    "excel.exe",
+    "firefox.exe",
+    "msedge.exe",
+    "notion.exe",
+    "olk.exe",
+    "onenote.exe",
+    "powerpnt.exe",
+    "windsurf.exe",
+    "zed.exe",
 ];
 fn games() -> HashSet<String> {
     let mut names = HashSet::new();
@@ -56,35 +69,44 @@ fn games() -> HashSet<String> {
 }
 
 fn allowed(games: &HashSet<String>) -> isize {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    let mut work = false;
+    let safe = processes(|id, name| {
+        work |= id == pid && WORK.contains(&name);
+        !games.contains(name)
+    });
+    if safe && work { hwnd as isize } else { 0 }
+}
+
+#[cfg(feature = "speech")]
+fn game_running(games: &HashSet<String>) -> bool {
+    !processes(|_, name| !games.contains(name))
+}
+
+// Visit running processes until one is rejected. False also means the list was unavailable.
+fn processes(mut accept: impl FnMut(u32, &str) -> bool) -> bool {
     // SAFETY: the snapshot is owned here and closed on every successful open.
     unsafe {
-        let hwnd = GetForegroundWindow();
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return 0;
+            return false;
         }
         let mut p = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut valid = Process32FirstW(snapshot, &mut p);
-        let mut result = 0;
-        while valid != 0 {
+        let mut result = true;
+        while valid != 0 && result {
             let end = p
                 .szExeFile
                 .iter()
                 .position(|v| *v == 0)
                 .unwrap_or(p.szExeFile.len());
             let name = String::from_utf16_lossy(&p.szExeFile[..end]).to_ascii_lowercase();
-            if games.contains(&name) {
-                result = 0;
-                break;
-            }
-            if p.th32ProcessID == pid && WORK.contains(&name.as_str()) {
-                result = hwnd as isize
-            }
+            result = accept(p.th32ProcessID, &name);
             valid = Process32NextW(snapshot, &mut p);
         }
         CloseHandle(snapshot);
@@ -107,6 +129,22 @@ fn key(vk: u16, up: bool) -> INPUT {
             },
         },
     }
+}
+// Paste at the cursor in the foreground app.
+pub fn paste() -> bool {
+    // The dictation shortcut may still be held. Other modifiers would change the paste.
+    for _ in 0..50 {
+        if ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut seq = vec![key(b'V' as u16, false), key(b'V' as u16, true)];
+    if !held(VK_CONTROL) {
+        seq.insert(0, key(VK_CONTROL, false));
+        seq.push(key(VK_CONTROL, true));
+    }
+    send(&seq)
 }
 fn send(inputs: &[INPUT]) -> bool {
     // SAFETY: SendInput reads exactly this many initialized INPUT records.
@@ -332,8 +370,8 @@ pub fn run() {
     }
 }
 
-// Only insert into a native non-password edit control which still has focus.
-// Other surfaces (including browser-based editors) get a reviewable draft.
+// Identify a native edit control so later corrections in it can be learned.
+// Returns -1 while Catcher's own editor has focus.
 #[cfg(feature = "speech")]
 pub fn target() -> isize {
     unsafe {
@@ -364,23 +402,41 @@ pub fn target() -> isize {
         gui.hwndFocus as isize
     }
 }
+// Insert at the cursor in use when the transcript is ready. Returns None if
+// nothing was pasted, or whether the field was seen to change.
 #[cfg(feature = "speech")]
-pub fn insert(original: isize) -> bool {
-    if original == 0 || original == -1 || allowed(&games()) == 0 || target() != original {
-        return false;
+pub fn insert() -> Option<bool> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() || target() == -1 || game_running(&games()) {
+        return None;
     }
-    // WM_PASTE stays scoped to the validated native control even during Alt-Tab.
-    unsafe {
-        SendMessageTimeoutW(
-            original as HWND,
-            WM_PASTE,
-            0,
-            0,
-            SMTO_ABORTIFHUNG,
-            300,
-            null_mut(),
-        ) != 0
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid == std::process::id() {
+        return None;
     }
+    let ui = crate::capture_windows::automation().ok()?;
+    let field = unsafe { ui.GetFocusedElement() }.ok();
+    if let Some(field) = &field
+        && unsafe { field.CurrentIsPassword() }.is_ok_and(|v| v.as_bool())
+    {
+        return None;
+    }
+    let value = || field.as_ref().and_then(crate::capture_windows::read);
+    let before = value();
+    if unsafe { GetForegroundWindow() } != hwnd || !paste() {
+        return None;
+    }
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(30));
+        if before.is_some() && value() != before {
+            return Some(true);
+        }
+        if before.is_none() {
+            break;
+        }
+    }
+    Some(false)
 }
 
 // Only short, whole-field dictations in the same supported native control.

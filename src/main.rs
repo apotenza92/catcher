@@ -11,6 +11,8 @@ mod app_icons;
 mod appearance;
 mod attachments;
 mod capture;
+#[cfg(windows)]
+mod capture_windows;
 #[cfg(feature = "speech")]
 mod history;
 mod hud;
@@ -87,6 +89,10 @@ fn main() {
     if std::env::args().any(|s| s == "--keyboard") {
         windows_keys::run();
         return;
+    }
+    #[cfg(windows)]
+    if std::env::args().any(|s| s == "--capture") {
+        std::process::exit(capture::handoff());
     }
     #[cfg(windows)]
     rune::set_app_icon_resource(101);

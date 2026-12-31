@@ -49,10 +49,12 @@ func check(_ name: String, field: NSTextField, move: Bool = false, replace: Bool
     let limit = Date().addingTimeInterval(4)
     while helper.isRunning && Date() < limit { pump(0.02) }
     pump(0.15)
-    let skip = move || field === secure
-    let expected = skip ? initial : "🌱 left " + marker + (replace ? "" : "OLD") + " right"
+    // The transcript follows the cursor. Secure fields never receive it.
+    let skip = field === secure
+    let expected = skip || move ? initial : "🌱 left " + marker + (replace ? "" : "OLD") + " right"
     precondition(!helper.isRunning && helper.terminationStatus == (skip ? 1 : 0), name)
-    precondition(field.stringValue == expected && second.stringValue.isEmpty, name)
+    precondition(field.stringValue == expected && second.stringValue == (move ? marker : ""), name)
+    second.stringValue = ""
     precondition(board.string(forType: .string) == marker)
     print("Passed", name)
 }

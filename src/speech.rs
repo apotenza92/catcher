@@ -359,10 +359,6 @@ impl State {
                     })
                 })
                 .flatten();
-            #[cfg(windows)]
-            let target = external.then(crate::windows_keys::target);
-            #[cfg(target_os = "linux")]
-            let target = external.then(linux::target).flatten();
             let mut live = None;
             let result = (|| -> Result<String, String> {
                 let (fail, failed) = mpsc::channel();
@@ -513,6 +509,9 @@ impl State {
             if external && copied {
                 thread::sleep(Duration::from_millis(60));
             }
+            // Insert at the cursor in use now, not where the recording started.
+            #[cfg(target_os = "linux")]
+            let target = external.then(linux::target).flatten();
             #[cfg(target_os = "linux")]
             let internal = target
                 .as_ref()
@@ -524,8 +523,10 @@ impl State {
                 && target.as_ref().is_some_and(|field| {
                     result.as_ref().is_ok_and(|text| linux::paste(field, text))
                 });
+            #[cfg(target_os = "linux")]
+            let inserted = inserted.then_some("Inserted");
             #[cfg(target_os = "macos")]
-            let (inserted, internal) = target.map_or((false, false), |mut process| {
+            let (inserted, internal) = target.map_or((None, false), |mut process| {
                 use std::io::{BufRead, BufReader, Write};
                 let input = process.stdin.take();
                 if let (Some(mut input), Some(output), true, Ok(text)) = (
@@ -548,25 +549,28 @@ impl State {
                             drop(input);
                             let _ = process.wait();
                         });
-                        return (true, false);
+                        return (Some("Inserted"), false);
                     }
                 }
-                let code = process.wait().ok().and_then(|s| s.code());
-                (code == Some(0), code == Some(2))
+                match process.wait().ok().and_then(|s| s.code()) {
+                    Some(0) => (Some("Inserted"), false),
+                    Some(3) => (Some("Pasted"), false),
+                    code => (None, code == Some(2)),
+                }
             });
             #[cfg(windows)]
-            let internal = target == Some(-1) && crate::windows_keys::target() == -1;
+            let target = external.then(crate::windows_keys::target);
             #[cfg(windows)]
-            let inserted = target.is_some_and(|target| {
-                result.as_ref().is_ok_and(|text| {
-                    copied
-                        && !cancelled()
-                        && clipboard_matches(text)
-                        && crate::windows_keys::insert(target)
-                })
-            });
+            let internal = target == Some(-1);
+            #[cfg(windows)]
+            let inserted = result
+                .as_ref()
+                .ok()
+                .filter(|text| external && copied && !cancelled() && clipboard_matches(text))
+                .and_then(|_| crate::windows_keys::insert())
+                .map(|seen| if seen { "Inserted" } else { "Pasted" });
             #[cfg(any(windows, target_os = "linux"))]
-            if inserted
+            if inserted.is_some()
                 && let (Some(field), Ok(value)) = (target, &result)
                 && value.len() <= 1024
             {
@@ -586,8 +590,8 @@ impl State {
             handle.update(move |s, _| {
                 if cancelled() || result.is_err() || composing {
                     s.listening("");
-                } else if inserted && copied {
-                    s.hud_notice("Inserted");
+                } else if let Some(notice) = inserted {
+                    s.hud_notice(notice);
                 }
                 s.library.active = None;
                 if s.page == crate::Page::History {
@@ -613,7 +617,7 @@ impl State {
                         .into();
                         if composing && !s.speech.composing {
                             s.hud_notice("Copied");
-                        } else if !inserted {
+                        } else if inserted.is_none() {
                             if composing || internal || !copied {
                                 s.transcript(text, copied)
                             } else {

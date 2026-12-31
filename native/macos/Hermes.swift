@@ -74,21 +74,3 @@ struct HermesChat {
         return chat.isSelected(in: window) ? chat : nil
     }
 }
-
-// Selecting an agent tab can leave keyboard focus on the tab itself.
-func focusHermesComposer(_ window: AXUIElement) {
-    var remaining = 1500
-    func find(_ node: AXUIElement, _ depth: Int) -> AXUIElement? {
-        guard remaining > 0, depth < 45 else { return nil }
-        remaining -= 1
-        if attribute(node, kAXRoleAttribute) as? String == kAXTextAreaRole,
-           attribute(node, kAXDescriptionAttribute) as? String == "Message Hermes" { return node }
-        for child in (attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed() {
-            if let field = find(child, depth + 1) { return field }
-        }
-        return nil
-    }
-    if let field = find(window, 0) {
-        AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    }
-}

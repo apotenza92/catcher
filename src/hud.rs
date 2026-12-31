@@ -167,7 +167,7 @@ impl State {
             let window = h.voice.clone();
             let session = std::sync::Arc::downgrade(&self.speech.cancel);
             std::thread::spawn(move || {
-                let ms = if matches!(status, "Inserted" | "Copied") {
+                let ms = if matches!(status, "Inserted" | "Pasted" | "Copied") {
                     1200
                 } else {
                     3000
@@ -518,12 +518,16 @@ impl Panel {
                             if s.page == Page::History {
                                 s.library.refresh(s.handle.clone());
                             }
-                            if !saved && s.speech.stop.is_none() {
-                                s.hud_notice("History save failed");
+                            if s.speech.stop.is_none() {
+                                if let Err(notice) = result {
+                                    s.hud_notice(notice);
+                                } else if !saved {
+                                    s.hud_notice("History save failed");
+                                }
                             }
                         }
                         #[cfg(not(feature = "speech"))]
-                        let _ = (s, saved);
+                        let _ = (s, saved, result);
                     });
                     if result.is_ok()
                         && !files.is_empty()

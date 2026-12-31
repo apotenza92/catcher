@@ -22,8 +22,59 @@ fn set_zone(cmd: &mut Command, target: usize) -> Result<(), String> {
     Ok(())
 }
 
+// Opens a new chat with the prompt already in its composer.
+#[cfg(any(windows, test))]
+pub fn prompt_link(prompt: &str, target: usize) -> String {
+    let mut link = String::from(
+        [
+            "t3code://new?prompt=",
+            "codex://threads/new?mode=chat&prompt=",
+            "claude://claude.ai/new?q=",
+        ][target],
+    );
+    for byte in prompt.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            link.push(byte as char);
+        } else {
+            link.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    link
+}
+
+// Composers render Markdown, so markers and spacing can differ from the prompt.
+// Everything else must still match in order.
+#[cfg(any(windows, test))]
+pub fn same_prompt(value: &str, prompt: &str) -> bool {
+    let plain = |text: &str| {
+        text.chars()
+            .filter(|c| {
+                !c.is_whitespace() && !"*_`#->+~|\\[]()•\u{200b}\u{feff}\u{fffc}".contains(*c)
+            })
+            .collect::<String>()
+    };
+    if value.strip_suffix('\n').unwrap_or(value) == prompt {
+        return true;
+    }
+    let expected = plain(prompt);
+    !expected.is_empty() && plain(value) == expected
+}
+
+// Claude adds a link's prompt on a new line below text that was already there.
+#[cfg(any(windows, test))]
+pub fn text_before<'a>(prompt: &str, value: &'a str) -> Option<&'a str> {
+    let value = value.strip_suffix('\n').unwrap_or(value);
+    let before = value.strip_suffix(prompt)?.strip_suffix('\n')?;
+    (!before.is_empty() && !same_prompt(before, prompt)).then_some(before)
+}
+
+// The helper's exit code when the app already holds a different unsent draft.
+pub const BLOCKED: i32 = 4;
+const UNCONFIRMED: &str = "Send not confirmed";
+const HAS_DRAFT: &str = "Clear the app’s unsent draft first";
+
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), &'static str> {
     use std::{
         io::Write,
         process::Stdio,
@@ -32,9 +83,13 @@ pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<()
     let request = serde_json::to_vec(&serde_json::json!({
         "target":target, "draft":draft, "files":files
     }))
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| UNCONFIRMED)?;
     #[cfg(windows)]
-    let mut cmd = {
+    let mut cmd = if target < 3 {
+        let mut cmd = Command::new(crate::keyboard::executable().map_err(|_| UNCONFIRMED)?);
+        cmd.arg("--capture");
+        cmd
+    } else {
         use std::os::windows::process::CommandExt;
         let mut cmd = Command::new("powershell.exe");
         cmd.args([
@@ -53,18 +108,18 @@ pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<()
         cmd.args(["-I", "-c", include_str!("../native/linux/capture.py")]);
         cmd
     };
-    set_zone(&mut cmd, target)?;
-    // Drafts and file paths never appear in the command line.
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    set_zone(&mut cmd, target).map_err(|_| "Check hermes-zone")?;
+    // Pass the full draft and file paths through stdin, not the command line.
+    let mut child = cmd.stdin(Stdio::piped()).spawn().map_err(|_| UNCONFIRMED)?;
     let written = child.stdin.take().unwrap().write_all(&request);
     let deadline = Instant::now() + Duration::from_secs(75);
     loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = child.try_wait().map_err(|_| UNCONFIRMED)? {
             if written.is_ok() && status.success() {
                 return Ok(());
+            }
+            if status.code() == Some(BLOCKED) {
+                return Err(HAS_DRAFT);
             }
             break;
         }
@@ -75,31 +130,64 @@ pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<()
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err(format!("Check {} before retrying.", APPS[target]))
+    Err(UNCONFIRMED)
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn launch(target: usize, draft: &str, files: &[PathBuf]) -> Result<(), &'static str> {
     use std::{io::Write, process::Stdio};
-    let mut cmd = Command::new(crate::keyboard::executable().map_err(|_| "Missing helper")?);
-    set_zone(&mut cmd, target)?;
+    let mut cmd = Command::new(crate::keyboard::executable().map_err(|_| UNCONFIRMED)?);
+    set_zone(&mut cmd, target).map_err(|_| "Check hermes-zone")?;
     let mut child = cmd
         .arg("--capture")
         .args(files)
         .arg(target.to_string())
         .stdin(Stdio::piped())
         .spawn()
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| UNCONFIRMED)?;
     let written = child.stdin.take().unwrap().write_all(draft.as_bytes());
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = child.wait().map_err(|_| UNCONFIRMED)?;
     if written.is_ok() && status.success() {
         Ok(())
+    } else if status.code() == Some(BLOCKED) {
+        Err(HAS_DRAFT)
     } else {
-        Err(format!(
-            "Couldn't verify sending to {}. Check before retrying.",
-            APPS[target]
-        ))
+        Err(UNCONFIRMED)
     }
+}
+
+// Run one handoff in a separate process, so a stuck app can't block Catcher.
+#[cfg(windows)]
+pub fn handoff() -> i32 {
+    let request = || -> Option<(usize, String, Vec<PathBuf>)> {
+        let value: serde_json::Value = serde_json::from_reader(std::io::stdin()).ok()?;
+        Some((
+            value["target"].as_u64()? as usize,
+            value["draft"].as_str()?.into(),
+            value["files"]
+                .as_array()?
+                .iter()
+                .filter_map(|f| Some(f.as_str()?.into()))
+                .collect(),
+        ))
+    };
+    request().map_or(1, |r| crate::capture_windows::run(r.0, &r.1, &r.2))
+}
+
+#[test]
+fn prompts_survive_links_and_markdown() {
+    assert_eq!(
+        prompt_link("a&b #1\n🌱+", 1),
+        "codex://threads/new?mode=chat&prompt=a%26b%20%231%0A%F0%9F%8C%B1%2B"
+    );
+    assert!(same_prompt("hello\n", "hello"));
+    assert!(same_prompt("one\ntwo\n", "- one\n- **two**"));
+    assert!(same_prompt("", "") && !same_prompt("typed", ""));
+    assert!(!same_prompt("old draft hello", "hello") && !same_prompt("hell", "hello"));
+    assert!(!same_prompt("", "***"));
+    assert_eq!(text_before("new", "old\ntext\nnew\n"), Some("old\ntext"));
+    assert!(text_before("new", "new").is_none() && text_before("new", "new\nnew").is_none());
+    assert!(text_before("new", "renew").is_none());
 }
 
 // Both the HUD and editor take one snapshot per explicit submission.
@@ -135,12 +223,12 @@ impl Submission {
             true
         }
     }
-    pub fn deliver(self, files: &[PathBuf]) -> (Result<(), String>, bool) {
+    pub fn deliver(self, files: &[PathBuf]) -> (Result<(), &'static str>, bool) {
         let result = launch(self.destination, &self.draft, files);
-        let status = if result.is_ok() {
-            "Sent"
-        } else {
-            "Unconfirmed"
+        let status = match result {
+            Ok(()) => "Sent",
+            Err(HAS_DRAFT) => "Not sent",
+            Err(_) => "Unconfirmed",
         };
         (result, self.finish(status))
     }
