@@ -373,6 +373,8 @@ fn read_only_the_verified_executable() {
             .success()
     );
     let bytes = fs::read(dir.join(archive)).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let dir = staging.path();
     let mut release = Release {
         version: Version::new(1, 0, 0),
         archive: format!("{:x}", Sha256::digest(&bytes)),
