@@ -93,6 +93,15 @@ impl Default for State {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--list-destinations")
+    {
+        for i in app_icons::load() {
+            println!("{} icon={}", capture::APPS[i], app_icons::get(i).is_some());
+        }
+        return;
+    }
     #[cfg(portable_updates)]
     if std::env::args_os()
         .nth(1)

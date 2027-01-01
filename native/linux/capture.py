@@ -376,5 +376,26 @@ def deliver(target, draft, files):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--destinations"]:
+        try:
+            from gi.repository import GioUnix as Gio
+        except ImportError:
+            from gi.repository import Gio
+        from shutil import which
+
+        def installed(names):
+            if not which("gtk-launch"):
+                return None
+            for name in names:
+                try:
+                    app = Gio.DesktopAppInfo.new(name + ".desktop")
+                except TypeError:  # PyGObject raises for a missing desktop entry.
+                    continue
+                if app and not app.get_is_hidden() and which(app.get_executable() or ""):
+                    return app.get_filename()
+            return None
+
+        print(json.dumps([installed(names) for names in APPS]))
+        sys.exit(0)
     request = json.load(sys.stdin)
     deliver(request["target"], request["draft"], [Path(f) for f in request["files"]])

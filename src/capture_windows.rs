@@ -18,7 +18,8 @@ use windows::{
         UI::{
             Accessibility::*,
             Shell::{
-                ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW, ShellExecuteW,
+                ASSOCF_IS_PROTOCOL, ASSOCSTR_DEFAULTICON, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
+                ShellExecuteW,
             },
             WindowsAndMessaging::{
                 EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
@@ -435,22 +436,78 @@ fn pause(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
-fn open(link: &str) -> Option<()> {
-    let scheme = HSTRING::from(link.split(':').next()?);
-    let mut len = 0;
-    unsafe {
-        // An unregistered link would open the Microsoft Store instead of failing.
-        let _ = AssocQueryStringW(
-            ASSOCF_IS_PROTOCOL,
-            ASSOCSTR_FRIENDLYAPPNAME,
-            &scheme,
-            None,
-            None,
-            &mut len,
-        );
-        if len == 0 {
-            return None;
+// A Store handler exposes an indirect icon resource instead of a filesystem
+// executable. Resolve the exact registered package for the current user.
+pub fn destination(target: usize, scheme: &str) -> Option<PathBuf> {
+    let query = |kind| {
+        let mut buf = [0u16; 4096];
+        let mut len = buf.len() as u32;
+        unsafe {
+            AssocQueryStringW(
+                ASSOCF_IS_PROTOCOL,
+                kind,
+                &HSTRING::from(scheme),
+                None,
+                Some(PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
         }
+        .ok()
+        .ok()?;
+        String::from_utf16(buf.get(..len.checked_sub(1)? as usize)?).ok()
+    };
+    for kind in [ASSOCSTR_EXECUTABLE, ASSOCSTR_DEFAULTICON] {
+        let Some(value) = query(kind) else { continue };
+        if let Some((package, _)) = value.strip_prefix("@{").and_then(|s| s.split_once('?')) {
+            if package.contains(['/', '\\']) {
+                continue;
+            }
+            let subkey = format!(
+                r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\{package}"
+            );
+            let root: String = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                .open_subkey(subkey)
+                .ok()?
+                .get_value("PackageRootFolder")
+                .ok()?;
+            let names: &[&str] = match target {
+                0 => &["T3 Code.exe", "T3 Code (Nightly).exe"],
+                1 => &["ChatGPT.exe", "Codex.exe"],
+                _ => &["Claude.exe"],
+            };
+            for name in names {
+                let path = Path::new(&root).join("app").join(name);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        } else {
+            let raw = value
+                .rsplit_once(',')
+                .filter(|(_, n)| n.trim().parse::<i32>().is_ok())
+                .map_or(value.as_str(), |(p, _)| p);
+            let path = PathBuf::from(raw.trim_matches('"'));
+            if path.is_absolute()
+                && path.is_file()
+                && path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| is_app(&name.to_lowercase(), target))
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn open(link: &str) -> Option<()> {
+    let scheme = link.split(':').next()?;
+    let target = ["t3code", "codex", "claude"]
+        .iter()
+        .position(|s| *s == scheme)?;
+    destination(target, scheme)?;
+    unsafe {
         let result = ShellExecuteW(
             None,
             w!("open"),

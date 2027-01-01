@@ -11,6 +11,10 @@ let args = Set(CommandLine.arguments.dropFirst())
 if args.contains("--grammar-available") { exit(grammarAvailable() ? 0 : 1) }
 if args.contains("--grammar") { correctGrammar() }
 if args.contains("--insert") { exit(insertDictation()) }
+if args.contains("--destinations") {
+    FileHandle.standardOutput.write(try JSONEncoder().encode(installedDestinations()))
+    exit(0)
+}
 if args.contains("--capture") { exit(captureDraft()) }
 if args.contains("--test") {
     let matches = AttachmentControls.matches

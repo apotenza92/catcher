@@ -2,11 +2,15 @@
 use crate::{capture::APPS, *};
 use rune::Color;
 
-fn step(index: usize, n: usize, back: bool) -> usize {
+fn step(apps: &[usize], current: usize, back: bool) -> Option<usize> {
+    let n = apps.len();
     if n == 0 {
-        return 0;
+        return None;
     }
-    (index + if back { n - 1 } else { 1 }) % n
+    let Some(position) = apps.iter().position(|i| *i == current) else {
+        return if back { apps.last() } else { apps.first() }.copied();
+    };
+    Some(apps[(position + if back { n - 1 } else { 1 }) % n])
 }
 
 pub fn shortcut(e: &KeyEvent) -> Option<char> {
@@ -23,6 +27,7 @@ pub fn shortcut(e: &KeyEvent) -> Option<char> {
 }
 pub trait Host: Sized + 'static {
     const FIELD: &'static str;
+    fn available(&self) -> &[usize];
     fn current(&self) -> usize;
     fn select(&mut self, index: usize);
     fn draft(&mut self) -> &mut TextEdit;
@@ -41,7 +46,7 @@ pub trait Host: Sized + 'static {
                 .to_digit(10)
                 .and_then(|n| n.checked_sub(1))
                 .map(|n| n as usize)
-            && i < APPS.len()
+            && let Some(&i) = self.available().get(i)
         {
             self.choose(i, tx);
             return true;
@@ -49,8 +54,9 @@ pub trait Host: Sized + 'static {
         let grave = matches!(&e.key,Key::Text(t) if t=="`");
         let cycle = plain && (e.key == Key::Tab || (grave && !m.shift));
         if cycle {
-            let i = step(self.current(), APPS.len(), grave || m.shift);
-            self.choose(i, tx);
+            if let Some(i) = step(self.available(), self.current(), grave || m.shift) {
+                self.choose(i, tx);
+            }
             return true;
         }
         if (grave || e.is_command('`')) && m.ctrl && !m.alt && !m.shift && !m.logo {
@@ -61,7 +67,13 @@ pub trait Host: Sized + 'static {
     }
 }
 
-pub fn strip<S: Host>(selected: usize, fg: Color) -> El {
+pub fn strip<S: Host>(host: &S, fg: Color) -> El {
+    if host.available().is_empty() {
+        return text("No supported apps found")
+            .font(TextStyle::new(12., 450.))
+            .color(fg);
+    }
+    let selected = host.current();
     let (selected_bg, selected_fg) = if fg.luminance() > 0.5 {
         (Color::WHITE, Color::BLACK)
     } else {
@@ -75,7 +87,8 @@ pub fn strip<S: Host>(selected: usize, fg: Color) -> El {
         .px(2.)
         .radius(14.)
         .fill(fg.alpha(0.075));
-    for (i, name) in APPS.iter().copied().enumerate() {
+    for &i in host.available() {
+        let name = APPS[i];
         let active = i == selected;
         let label = if active { selected_fg } else { fg };
         let icon = if let Some(shape) = app_icons::get(i) {
@@ -128,9 +141,12 @@ pub fn strip<S: Host>(selected: usize, fg: Color) -> El {
         .child(apps)
 }
 #[cfg(test)]
-struct TestHost(TextEdit, usize);
+struct TestHost(TextEdit, usize, Vec<usize>);
 #[cfg(test)]
 impl Host for TestHost {
+    fn available(&self) -> &[usize] {
+        &self.2
+    }
     const FIELD: &'static str = "entry";
     fn current(&self) -> usize {
         self.1
@@ -146,8 +162,8 @@ impl Host for TestHost {
 fn vertical_wheel_scrolls_overflowing_apps_sideways() {
     use rune::{Env, Runtime, WheelEvent};
     let mut rt = Runtime::new(
-        TestHost(TextEdit::new(""), 0),
-        |s, _| row().w_full().child(strip::<TestHost>(s.1, Color::WHITE)),
+        TestHost(TextEdit::new(""), 0, vec![0, 1, 2, 3]),
+        |s, _| row().w_full().child(strip::<TestHost>(s, Color::WHITE)),
         (140., 32.),
         Env::new(true, 1.),
     );
@@ -162,4 +178,13 @@ fn vertical_wheel_scrolls_overflowing_apps_sideways() {
     assert!(after.0 < before.0 - 45., "{before:?} -> {after:?}");
     assert_eq!(before.1, after.1);
     assert_eq!(rt.state.1, 0);
+}
+
+#[test]
+fn cycle_preserves_destination_ids_and_skips_gaps() {
+    assert_eq!(step(&[], 0, false), None);
+    assert_eq!(step(&[1, 3], 1, false), Some(3));
+    assert_eq!(step(&[1, 3], 1, true), Some(3));
+    assert_eq!(step(&[1, 3], 3, false), Some(1));
+    assert_eq!(step(&[3], 0, true), Some(3));
 }

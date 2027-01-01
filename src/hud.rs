@@ -39,6 +39,7 @@ struct Panel {
     #[cfg(feature = "speech")]
     autosave: history::Draft,
     target: usize,
+    available: Option<Vec<usize>>,
     status: String,
 }
 const ATTACHMENT_HEIGHT: f32 = 72.;
@@ -112,6 +113,7 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
             #[cfg(feature = "speech")]
             autosave,
             target,
+            available: None,
             status: String::new(),
         };
         let handle = app.overlay(spec, state);
@@ -130,8 +132,12 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
     let handle = app.handle();
     handle.update(move |s, _| s.panels = Some(panels));
     std::thread::spawn(move || {
-        app_icons::load();
-        compose.update(|_, _| {});
+        let installed = app_icons::load();
+        compose.update(move |p, tx| {
+            p.available = Some(installed);
+            p.resolve_target();
+            tx.request_urgent_frame();
+        });
         handle.update(|_, _| {});
     });
 }
@@ -272,6 +278,9 @@ impl State {
     }
 }
 impl Host for Panel {
+    fn available(&self) -> &[usize] {
+        self.available.as_deref().unwrap_or_default()
+    }
     const FIELD: &'static str = "entry";
     fn current(&self) -> usize {
         self.target
@@ -350,7 +359,21 @@ impl Panel {
         };
         (self.position.max_height() - 54. - reserve).max(56.)
     }
+    fn resolve_target(&mut self) {
+        if self.voice || self.available().contains(&self.target) {
+            return;
+        }
+        // Never redirect a restored, unsent draft to another service.
+        if let Some(&first) = self.available().first() {
+            if self.draft.text.is_empty() && self.files.is_empty() {
+                self.target = first;
+            } else {
+                self.status = "Choose an installed app".into();
+            }
+        }
+    }
     fn open(&mut self, tx: &mut Tx) {
+        self.resolve_target();
         self.visible = true;
         let w = self.window.as_ref().unwrap();
         self.position.refresh();
@@ -465,6 +488,12 @@ impl Panel {
         true
     }
     fn send(&mut self, tx: &mut Tx) {
+        if !self.available().contains(&self.target) {
+            if !self.available().is_empty() {
+                self.status = "Choose an installed app".into();
+            }
+            return;
+        }
         if self.files.iter().any(|f| !f.is_file()) {
             self.status = "Missing file".into();
             return;
@@ -851,6 +880,21 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
         }
         panel = panel.child(strip);
     }
+    let mut actions = row()
+        .items_center()
+        .gap(6.)
+        .child(if p.available.is_some() {
+            picker::strip(p, fg)
+        } else {
+            label("Finding apps…", dim)
+        });
+    if p.available().contains(&p.target) {
+        actions = actions.child(el().grow(1.)).child(
+            button("send", &format!("{action} ↵"), bg, Panel::send)
+                .fill(fg)
+                .hover_fill(fg.mix(bg, 0.12)),
+        );
+    }
     let panel = panel
         .child(prompt_row(viewport, dim))
         .on_drop_files(Panel::attach)
@@ -875,18 +919,7 @@ fn view(p: &Panel, cx: &mut Cx<Panel>) -> El {
                 _ => false,
             }
         })
-        .child(
-            row()
-                .items_center()
-                .gap(6.)
-                .child(picker::strip::<Panel>(p.target, fg))
-                .child(el().grow(1.))
-                .child(
-                    button("send", &format!("{action} ↵"), bg, Panel::send)
-                        .fill(fg)
-                        .hover_fill(fg.mix(bg, 0.12)),
-                ),
-        );
+        .child(actions);
     if cfg!(target_os = "macos") {
         let (_, above, below) = p.surface();
         col()
@@ -985,8 +1018,35 @@ mod tests {
             #[cfg(feature = "speech")]
             autosave: Default::default(),
             target: 0,
+            available: Some(vec![0, 1, 2, 3]),
             status: if voice { "Listening" } else { "" }.into(),
         }
+    }
+
+    #[test]
+    fn missing_app_preserves_draft_and_requires_explicit_selection() {
+        let app = App::new(AppSpec::new("Test", (750., 640.), State::default, ui::view));
+        let mut p = test_panel(&app, false);
+        p.available = Some(vec![1, 3]);
+        p.resolve_target();
+        assert_eq!(p.target, 0);
+        assert_eq!(p.draft.text, "draft");
+        assert_eq!(p.status, "Choose an installed app");
+        let mut rt = Runtime::new(p, view, (460., 160.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("send").is_none());
+        assert!(rt.find("Claude").is_none() && rt.find("T3 Code").is_none());
+        assert!(rt.find("ChatGPT").is_some() && rt.find("Hermes").is_some());
+        rt.update(|p, tx| {
+            p.route_key(
+                &KeyEvent {
+                    key: Key::Command('2'),
+                    mods: Mods::NONE,
+                },
+                tx,
+            );
+        });
+        assert_eq!(rt.state.target, 3);
     }
 
     #[test]

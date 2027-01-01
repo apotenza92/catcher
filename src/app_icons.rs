@@ -1,30 +1,106 @@
-// Resolve icons once per launch, outside the HUD's render path.
+//! Discover the same launch targets used by capture. A missing icon never
+//! turns an installed app into an unavailable destination.
 use rune::Shape;
-use std::{path::PathBuf, sync::OnceLock};
+use std::{path::PathBuf, process::Command, sync::OnceLock};
 
 pub const SIDE: u32 = 20;
+type Paths = [Option<PathBuf>; crate::capture::APPS.len()];
 static ICONS: OnceLock<[Option<Shape>; crate::capture::APPS.len()]> = OnceLock::new();
 
 pub fn get(index: usize) -> Option<&'static Shape> {
     ICONS.get()?[index].as_ref()
 }
 
-pub fn load() {
+pub fn load() -> Vec<usize> {
+    let mut paths = locations();
+    // A registered app may be unusable on one machine. An exact path keeps
+    // an excluded Store build from hiding its replacement after an update.
+    if let Ok(blocked) = crate::appearance::path()
+        .map(|p| p.with_file_name("unavailable-apps"))
+        .and_then(std::fs::read_to_string)
+    {
+        for slot in &mut paths {
+            if slot
+                .as_ref()
+                .is_some_and(|p| blocked.lines().any(|line| std::path::Path::new(line) == p))
+            {
+                *slot = None;
+            }
+        }
+    }
+    let installed = paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.as_ref().map(|_| i))
+        .collect();
     ICONS.get_or_init(|| {
-        let (roots, names) = locations();
-        names.map(|choices| {
-            choices.iter().find_map(|name| {
-                roots.iter().find_map(|root| {
-                    let path = root.join(name);
-                    if !path.is_file() && !path.is_dir() {
-                        return None;
-                    }
-                    let (w, h, data) = rune::image::app_icon_rgba(&path, SIDE).ok()?;
-                    bitmap(w, h, &data, SIDE)
-                })
-            })
+        paths.map(|path| {
+            let (w, h, data) = rune::image::app_icon_rgba(&path?, SIDE).ok()?;
+            bitmap(w, h, &data, SIDE)
         })
     });
+    installed
+}
+
+#[cfg(not(windows))]
+fn locations() -> Paths {
+    #[cfg(target_os = "macos")]
+    let output = crate::keyboard::executable()
+        .ok()
+        .and_then(|exe| Command::new(exe).arg("--destinations").output().ok());
+    #[cfg(target_os = "linux")]
+    let output = Command::new("/usr/bin/python3")
+        .args([
+            "-I",
+            "-c",
+            include_str!("../native/linux/capture.py"),
+            "--destinations",
+        ])
+        .output()
+        .ok();
+    output
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn locations() -> Paths {
+    use std::os::windows::process::CommandExt;
+    let mut paths = Paths::default();
+    for (i, scheme) in ["t3code", "codex", "claude"].iter().enumerate() {
+        paths[i] = crate::capture_windows::destination(i, scheme);
+    }
+    // Hermes uses a Start menu entry rather than a URL protocol.
+    let roots = [
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("Programs")),
+        std::env::var_os("ProgramFiles").map(PathBuf::from),
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+    ];
+    let hermes = roots.into_iter().flatten().find_map(|root| {
+        [
+            "Hermes Agent/Hermes Agent.exe",
+            "hermes-agent/Hermes Agent.exe",
+            "Hermes Agent (Nightly)/Hermes Agent (Nightly).exe",
+        ]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|p| p.is_file())
+    });
+    if let Some(path) = hermes {
+        let probe = "if (!(Get-StartApps | Where-Object { $_.Name -in 'Hermes Agent','Hermes Agent (Nightly)' })) {exit 1}";
+        if Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .args(["-NoProfile", "-NonInteractive", "-Command", probe])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            paths[3] = Some(path);
+        }
+    }
+    paths
 }
 
 // Rune's Metal overlay leaves bitmap nodes blank. Cache horizontal runs
@@ -61,87 +137,11 @@ pub fn bitmap(width: u32, height: u32, data: &[u8], side: u32) -> Option<Shape> 
     (!icon.ops.is_empty()).then_some(icon)
 }
 
-type Locations = (
-    Vec<PathBuf>,
-    [&'static [&'static str]; crate::capture::APPS.len()],
-);
-
-#[cfg(target_os = "macos")]
-fn locations() -> Locations {
-    let mut roots = vec![PathBuf::from("/Applications")];
-    if let Some(home) = std::env::var_os("HOME") {
-        roots.push(PathBuf::from(home).join("Applications"));
-    }
-    (
-        roots,
-        [
-            &["T3 Code.app", "T3 Code (Nightly).app"],
-            &["ChatGPT.app", "Codex.app"],
-            &["Claude.app"],
-            &["Hermes Agent.app", "Hermes.app"],
-        ],
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn locations() -> Locations {
-    let user = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let dirs =
-        std::env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let roots = user
-        .into_iter()
-        .chain(std::env::split_paths(&dirs))
-        .map(|p| p.join("applications"))
-        .collect();
-    (
-        roots,
-        [
-            &["t3-code.desktop", "t3-code-nightly.desktop"],
-            &["chatgpt.desktop"],
-            &["claude-desktop.desktop", "claude.desktop"],
-            &[
-                "hermes-agent.desktop",
-                "hermes.desktop",
-                "com.nousresearch.hermes-bundled.desktop",
-            ],
-        ],
-    )
-}
-
-#[cfg(windows)]
-fn locations() -> Locations {
-    let mut roots = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        roots.push(local.join("Programs"));
-        roots.push(local);
-    }
-    roots.extend(std::env::var_os("ProgramFiles").map(PathBuf::from));
-    (
-        roots,
-        [
-            &[
-                "T3 Code/T3 Code.exe",
-                "T3 Code (Nightly)/T3 Code (Nightly).exe",
-                "t3-code/T3 Code.exe",
-                "t3code/T3 Code (Nightly).exe",
-            ],
-            &["ChatGPT/ChatGPT.exe", "OpenAI/ChatGPT.exe"],
-            &["Claude/Claude.exe"],
-            &[
-                "Hermes Agent/Hermes Agent.exe",
-                "hermes-agent/Hermes Agent.exe",
-            ],
-        ],
-    )
-}
-
 #[cfg(all(test, target_os = "macos"))]
 #[test]
 #[ignore = "Requires all four desktop applications"]
 fn installed_icons() {
-    load();
+    assert_eq!(load(), vec![0, 1, 2, 3]);
     for (i, name) in crate::capture::APPS.iter().enumerate() {
         assert!(get(i).is_some(), "{name}");
     }

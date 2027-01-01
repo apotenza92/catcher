@@ -59,13 +59,13 @@ Drag the dots to move either HUD. While dragging, the HUD snaps near the midpoin
 
 ## Quick Capture
 
-Quick Capture offers T3 Code, ChatGPT, Claude and Hermes Agent, in that order. Destinations appear even if the apps are not installed.
+Quick Capture offers T3 Code, ChatGPT, Claude and Hermes Agent, in that order. Only installed destinations with a supported launch route appear. Restart Catcher after installing or removing an app. Detection checks registration and installation, not account access. To hide a local installation that cannot send, put its absolute path (app bundle, executable or desktop file) on a line in `unavailable-apps` beside Catcher’s `appearance` file. Remove that line and restart Catcher to show it again.
 
 Click an app below the prompt, press Tab to move forward or use Shift + Tab or backtick to move back. When the apps overflow, scroll sideways or use the mouse wheel over the row.
 
 Dictation plays the system alert when recording starts and stops, including cancellation. Writing stays silent. macOS uses the system alert, Windows uses Default Beep, and Linux uses the desktop sound theme’s system bell via `canberra-gtk-play`. Without that utility or an enabled sound event, Linux stays silent.
 
-Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app directly in the order above. Command + P or Alt + P in the typing HUD resets it to bottom centre. Windows also accepts Ctrl for these shortcuts. These keys are local to Quick Capture.
+Command + 1–4 on Mac or Alt + 1–4 on Windows and Linux picks an app by its position in the visible row. If a saved draft’s destination is gone, choose another app before sending. Command + P or Alt + P in the typing HUD resets it to bottom centre. Windows also accepts Ctrl for these shortcuts. These keys are local to Quick Capture.
 
 **Send** (Enter) starts a new conversation in T3 Code, ChatGPT or Claude, opening the app first if it’s closed. On Mac and Windows, the app’s own link opens the new conversation with your prompt in it. ChatGPT always uses Chat mode. T3 Code uses New Thread Without Project. Hermes uses its current chat and never opens a new one. To limit Hermes to a named zone, put its exact name on one line in a file called `hermes-zone` beside Catcher’s `appearance` file. Leave that zone selected and the composer empty. On Mac, keep the Chats sidebar visible for a conversation with its own title so Catcher can verify the active device. The main Hermes chat also works with the sidebar hidden.
 

@@ -4,6 +4,15 @@ import ApplicationServices
 
 private let bundles = ["com.t3tools.t3code", "com.openai.codex", "com.anthropic.claudefordesktop", "com.nousresearch.hermes-bundled"]
 
+func installedDestinations() -> [String?] {
+    bundles.map { id in
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+              let executable = Bundle(url: url)?.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
+        return url.path
+    }
+}
+
 func composerLabel(_ label: String, target: Int) -> Bool {
     switch target {
     case 0: return label.lowercased().contains("new thread")
