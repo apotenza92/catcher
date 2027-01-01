@@ -82,8 +82,11 @@ private func hasPasteMenu(_ pid: pid_t) -> Bool {
 // 0 inserted and confirmed, 1 not inserted, 2 Catcher's own editor, 3 pasted without confirmation.
 func insertDictation() -> Int32 {
     // Accessibility starts asynchronously in Electron apps. Request it while the user speaks.
+    var pasteMenuPID: pid_t?
     if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getppid() {
         requestAccessibility(AXUIElementCreateApplication(app.processIdentifier))
+        // Only preflight the menu. Resolve the actual field and caret at delivery.
+        if hasPasteMenu(app.processIdentifier) { pasteMenuPID = app.processIdentifier }
     }
     let observe = CommandLine.arguments.contains("--observe")
     let data: Data
@@ -94,14 +97,17 @@ func insertDictation() -> Int32 {
         data = FileHandle.standardInput.readDataToEndOfFile()
     }
     // Refresh Workspace after the synchronous wait for the Rust speech worker.
-    pause(0.02)
+    pause(0.005)
     guard let text = String(data: data, encoding: .utf8), !text.isEmpty, AXIsProcessTrusted(),
           let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return 1 }
     if pid == getppid() { return 2 }
     let focus = focusedElement(pid)
     guard !secureEntry(pid), focus.map(protected) != true,
           NSPasteboard.general.string(forType: .string) == text else { return 1 }
-    let field = editable(pid)
+    let field = focus.flatMap { node -> AXUIElement? in
+        guard let role = attribute(node, kAXRoleAttribute) as? String, editableRoles.contains(role) else { return nil }
+        return node
+    }
     let initial = field.flatMap { attribute($0, kAXValueAttribute) as? String }
     let selected = field.flatMap(selection)
 
@@ -141,7 +147,7 @@ func insertDictation() -> Int32 {
     }
 
     // Replace the selection directly only where a paste shortcut can't work.
-    if let field, let before = initial, let range = selected, !hasPasteMenu(pid),
+    if let field, let before = initial, let range = selected, pasteMenuPID != pid, !hasPasteMenu(pid),
        range.location >= 0, range.length >= 0, range.location <= before.utf16.count,
        range.length <= before.utf16.count - range.location, stillFocused(field) {
         let expected = (before as NSString).replacingCharacters(in: range, with: text)
@@ -160,8 +166,8 @@ func insertDictation() -> Int32 {
           chord(kVK_ANSI_V, pid) else { return 1 }
     guard let field, let before = initial else { pause(0.08); return 3 }
     // Let the destination consume the events before the helper exits.
-    for _ in 0..<20 {
-        pause(0.03)
+    for attempt in 0..<21 {
+        pause(attempt == 0 ? 0.005 : 0.03)
         if let after = attribute(field, kAXValueAttribute) as? String, after != before { return inserted(field) }
     }
     return 3

@@ -264,10 +264,10 @@ impl Session {
             writer,
         })
     }
-    pub fn finish(self, status: &str) -> bool {
+    pub fn finish(self, status: &str) -> thread::JoinHandle<io::Result<()>> {
         self.log.text("Status", status);
         let _ = self.log.0.send(Event::Finish);
-        matches!(self.writer.join(), Ok(Ok(())))
+        self.writer
     }
 }
 
@@ -755,7 +755,7 @@ mod tests {
             .collect::<Vec<_>>();
         session.log.audio(&samples);
         session.log.text("Partial", "original partial");
-        assert!(session.finish("Interrupted"));
+        session.finish("Interrupted").join().unwrap().unwrap();
         let original = fs::read(&file).unwrap();
         let wave = fs::read(&audio).unwrap();
         assert_eq!(saved_samples(&audio).unwrap(), samples);
@@ -790,7 +790,7 @@ mod tests {
             let recording = Session::start().unwrap();
             recording.log.audio(&[0.25; 3200]);
             recording.log.text("Partial", "they is going");
-            recording.log.text("Proofreading", "They are going");
+            recording.log.text("Partial", "They are going");
             fs::write(root.join("ready"), recording.id.to_string()).unwrap();
             thread::sleep(Duration::from_secs(15));
             panic!("parent did not interrupt the test process");
@@ -862,7 +862,7 @@ mod tests {
         session.log.audio(&[0.5, -0.25]);
         session.log.text("Partial", "test words");
         session.log.audio(&[1.0]);
-        assert!(session.finish("Cancelled"));
+        session.finish("Cancelled").join().unwrap().unwrap();
         let bytes = fs::read(file.with_extension("wav")).unwrap();
         assert_eq!(bytes.len(), 56);
         assert_eq!(&bytes[40..44], &12u32.to_le_bytes());

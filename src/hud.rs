@@ -212,10 +212,6 @@ impl State {
         }
     }
     #[cfg(feature = "speech")]
-    pub fn proofreading(&self, words: String) {
-        self.revise_words(words, "Proofreading…");
-    }
-    #[cfg(feature = "speech")]
     pub fn final_words(&self, words: String) {
         self.revise_words(words, "Finishing…");
     }
@@ -942,27 +938,6 @@ pub fn preview(spec: AppSpec<State>) {
     std::thread::spawn(move || {
         use std::time::Duration;
         std::thread::sleep(Duration::from_millis(600));
-        #[cfg(all(feature = "speech", target_os = "macos", target_arch = "aarch64"))]
-        if std::env::args().any(|arg| arg == "--proofread-preview") {
-            handle.update(|s, _| s.listening("Transcribing"));
-            let input = "they is going to the shop tomorrow and she have a list of things we needs to buy before the weekend".to_owned();
-            if let Ok(words) = speech::finish_text(
-                input,
-                &false.into(),
-                |_, _| {},
-                |words| {
-                    handle.update(move |s, _| s.proofreading(words));
-                },
-            ) {
-                handle.update(move |s, _| {
-                    s.final_words(words);
-                    s.hud_notice("Done");
-                });
-            }
-            std::thread::sleep(Duration::from_secs(4));
-            handle.quit();
-            return;
-        }
         if !std::env::args().any(|arg| arg == "--voice-first") {
             handle.update(|s, tx| s.quick(tx));
             std::thread::sleep(Duration::from_secs(45));

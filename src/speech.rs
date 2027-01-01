@@ -1,18 +1,16 @@
 mod cleanup;
 mod cue;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod grammar;
 pub(crate) mod learning;
 mod vad;
 use crate::{State, media::Playback, model};
 use handy_recorder::{AudioChunk, ErrorKind, Recorder, RecorderConfig, Sink};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
-use transcribe_cpp::{Model, RunOptions};
+use transcribe_cpp::{CancelToken, Model, RunOptions};
 
 #[cfg(target_os = "linux")]
 #[path = "paste_linux.rs"]
@@ -26,6 +24,7 @@ fn clipboard_matches(text: &str) -> bool {
 #[derive(Default)]
 pub struct Speech {
     pub model: Option<PathBuf>,
+    decoder: Arc<Decoder>,
     pub status: String,
     pub busy: bool,
     pub stop: Option<mpsc::Sender<bool>>,
@@ -90,6 +89,25 @@ impl Sink for LiveSink {
     }
 }
 
+// Share weights across dictations, but never reuse a stream or its transcript.
+// Preparation and a first shortcut can race. A failed preload remains retryable.
+#[derive(Default)]
+struct Decoder(Mutex<Option<Model>>);
+impl Decoder {
+    fn model(&self, path: &Path) -> Result<Model, String> {
+        let mut slot = self.0.lock().map_err(|_| "Decoder unavailable")?;
+        if let Some(model) = slot.as_ref() {
+            return Ok(model.clone());
+        }
+        let model = Model::load(path).map_err(|e| e.to_string())?;
+        *slot = Some(model.clone());
+        Ok(model)
+    }
+    fn session(&self, path: &Path) -> Result<transcribe_cpp::Session, String> {
+        self.model(path)?.session().map_err(|e| e.to_string())
+    }
+}
+
 fn load_session(path: &Path) -> Result<transcribe_cpp::Session, String> {
     Model::load(path)
         .and_then(|model| model.session())
@@ -99,14 +117,18 @@ fn load_session(path: &Path) -> Result<transcribe_cpp::Session, String> {
 fn preview(
     session: &mut transcribe_cpp::Session,
     chunks: mpsc::Receiver<Vec<f32>>,
+    stopped: &CancelToken,
     mut show: impl FnMut(String),
 ) -> Result<(), String> {
+    if stopped.is_cancelled() {
+        return Ok(());
+    }
     let options = transcribe_cpp::StreamOptions {
         family: Some(transcribe_cpp::StreamExtension::ParakeetBuffered(
             transcribe_cpp::ParakeetBufferedStreamOptions {
                 left_ms: None,
                 chunk_ms: Some(160),
-                right_ms: Some(400),
+                right_ms: Some(320),
             },
         )),
         ..Default::default()
@@ -116,6 +138,9 @@ fn preview(
         .map_err(|e| e.to_string())?;
     let mut last = String::new();
     for chunk in chunks {
+        if stopped.is_cancelled() {
+            break;
+        }
         stream.feed(&chunk).map_err(|e| e.to_string())?;
         let words = stream.text().display();
         if !words.trim().is_empty() && words != last {
@@ -147,35 +172,13 @@ pub(crate) fn retry_audio(
         _ => model::prepare(|_| {})?.0,
     };
     let mut session = load_session(&path)?;
-    finish_text(
-        transcribe(&mut session, samples)?,
-        &false.into(),
-        stage,
-        |_| {},
-    )
+    finish_text(transcribe(&mut session, samples)?, stage)
 }
 
-pub(super) fn finish_text(
-    raw: String,
-    _cancel: &std::sync::atomic::AtomicBool,
-    mut stage: impl FnMut(&'static str, &str),
-    _proofreading: impl FnMut(String),
-) -> Result<String, String> {
+fn finish_text(raw: String, mut stage: impl FnMut(&'static str, &str)) -> Result<String, String> {
     stage("Raw", &raw);
     let text = cleanup::clean(&raw, &cleanup::vocabulary(), true)?;
     stage("Cleaned", &text);
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    if !_cancel.load(std::sync::atomic::Ordering::Acquire) {
-        let mut show = _proofreading;
-        show(text.clone());
-        if let Some(corrected) = grammar::correct(&text, _cancel, |words| {
-            stage("Proofreading", &words);
-            show(words);
-        }) {
-            stage("Proofread", &corrected);
-            return Ok(learning::apply(&corrected));
-        }
-    }
     Ok(learning::apply(&text))
 }
 
@@ -244,16 +247,25 @@ impl State {
         self.speech.status = "Checking local speech model…".into();
         thread::spawn(move || {
             let result = model::prepare(|info| handle.update(move |s, _| s.speech.status = info));
+            let decoder = Arc::new(Decoder::default());
+            let preload = result
+                .as_ref()
+                .ok()
+                .map(|(path, _)| (decoder.clone(), path.clone()));
             handle.update(move |s, _| {
                 s.speech.busy = false;
                 match result {
                     Ok((path, name)) => {
+                        s.speech.decoder = decoder;
                         s.speech.model = Some(path);
                         s.speech.status = format!("{name} · On device");
                     }
                     Err(e) => s.speech.status = e,
                 }
             });
+            if let Some((decoder, path)) = preload {
+                let _ = decoder.model(&path);
+            }
         });
     }
     fn set_escape(&mut self, enabled: bool) {
@@ -301,8 +313,8 @@ impl State {
 
     pub fn dictate_global(&mut self) {
         if let Some(stop) = self.speech.stop.take() {
-            self.set_escape(false);
             let _ = stop.send(true);
+            self.set_escape(false);
             self.speech.status = "Transcribing locally…".into();
             self.listening("Transcribing");
             return;
@@ -323,7 +335,7 @@ impl State {
         };
         let (send, recv) = mpsc::channel();
         self.speech.stop = Some(send);
-        self.set_escape(true);
+        let decoder = self.speech.decoder.clone();
         self.speech.busy = true;
         self.speech.status = "Starting microphone…".into();
         self.listening("Starting…");
@@ -337,6 +349,11 @@ impl State {
         self.speech.cancel = Default::default();
         let cancel = self.speech.cancel.clone();
         self.speech.recording = Some(thread::spawn(move || {
+            let (fail, failed) = mpsc::channel();
+            let recorder =
+                Recorder::open_with_failure_handler(RecorderConfig::speech(), move |_| {
+                    let _ = fail.send(());
+                });
             let history = crate::history::Session::start().ok();
             let log = history.as_ref().map(|h| h.log.clone());
             let active = history.as_ref().map(|h| h.id);
@@ -347,43 +364,30 @@ impl State {
                 }
             });
             #[cfg(target_os = "macos")]
-            let target = external
-                .then(|| {
-                    crate::keyboard::executable().ok().and_then(|path| {
-                        std::process::Command::new(path)
-                            .args(["--insert", "--observe"])
-                            .stdout(std::process::Stdio::piped())
-                            .stdin(std::process::Stdio::piped())
-                            .spawn()
-                            .ok()
-                    })
-                })
-                .flatten();
+            let mut target = None;
+            let stopped_preview = CancelToken::new();
+            let mut media = None;
             let mut live = None;
             let mut mic_error = None;
             let result = (|| -> Result<String, String> {
-                let (fail, failed) = mpsc::channel();
-                let recorder =
-                    Recorder::open_with_failure_handler(RecorderConfig::speech(), move |_| {
-                        let _ = fail.send(());
-                    })
-                    .map_err(|e| {
-                        mic_error = Some(e.kind());
-                        format!("Microphone unavailable: {e}")
-                    })?;
+                let recorder = recorder.map_err(|e| {
+                    mic_error = Some(e.kind());
+                    format!("Microphone unavailable: {e}")
+                })?;
                 let (ready, started) = mpsc::channel();
-                let mut media = None;
+
                 if recv.try_recv().is_ok() {
                     return Err("Recording cancelled.".into());
                 }
                 let (audio, chunks) = mpsc::sync_channel(2);
                 live = Some({
                     let partial = log.clone();
-                    let path = path.clone();
+                    let stopped = stopped_preview.clone();
                     let ui = handle.clone();
                     thread::spawn(move || {
-                        let mut session = load_session(&path)?;
-                        let _ = preview(&mut session, chunks, |words| {
+                        let mut session = decoder.session(&path)?;
+                        session.set_cancel_token(&stopped);
+                        let _ = preview(&mut session, chunks, &stopped, |words| {
                             if let Some(log) = &partial {
                                 log.text("Partial", &words);
                             }
@@ -393,6 +397,7 @@ impl State {
                                 }
                             });
                         });
+                        session.clear_cancel_token();
                         Ok::<_, String>(session)
                     })
                 });
@@ -417,6 +422,21 @@ impl State {
                         s.listening("Listening");
                     }
                 });
+                #[cfg(target_os = "macos")]
+                {
+                    target = external
+                        .then(|| {
+                            crate::keyboard::executable().ok().and_then(|path| {
+                                std::process::Command::new(path)
+                                    .args(["--insert", "--observe"])
+                                    .stdout(std::process::Stdio::piped())
+                                    .stdin(std::process::Stdio::piped())
+                                    .spawn()
+                                    .ok()
+                            })
+                        })
+                        .flatten();
+                }
                 let start = std::time::Instant::now();
                 let mut tick = start;
                 let mut level = 0f32;
@@ -445,6 +465,7 @@ impl State {
                         _ => {}
                     }
                 };
+                stopped_preview.cancel();
                 let stopped = recorder.stop().map_err(|e| e.to_string())?;
                 drop(recorder);
                 drop(cue);
@@ -454,7 +475,9 @@ impl State {
                         s.listening("Transcribing");
                     }
                 });
-                drop(media);
+                if let Some(playback) = &mut media {
+                    playback.stop();
+                }
                 if !keep {
                     return Err("Recording cancelled.".into());
                 }
@@ -470,24 +493,19 @@ impl State {
                 if samples.len() < 2400 {
                     return Err("Recording too short.".into());
                 }
-                let mut session = match live.take() {
-                    Some(worker) => worker.join().map_err(|_| "Preview worker stopped")??,
-                    None => load_session(&path)?,
-                };
-                finish_text(
-                    transcribe(&mut session, &samples)?,
-                    &cancel,
-                    |stage, text| {
-                        if let Some(log) = &log {
-                            log.text(stage, text);
-                        }
-                    },
-                    |words| {
-                        handle.update(move |s, _| s.proofreading(words));
-                    },
-                )
+                let mut session = live
+                    .take()
+                    .ok_or("Preview worker missing")?
+                    .join()
+                    .map_err(|_| "Preview worker stopped")??;
+                finish_text(transcribe(&mut session, &samples)?, |stage, text| {
+                    if let Some(log) = &log {
+                        log.text(stage, text);
+                    }
+                })
             })();
-            // Also drain pending preview revisions on cancellation or device errors.
+            // Release the stream lease on cancellation or device errors.
+            stopped_preview.cancel();
             if let Some(worker) = live {
                 let _ = worker.join();
             }
@@ -502,7 +520,8 @@ impl State {
                     .map(|_| "Complete")
                     .unwrap_or_else(|e| e.as_str())
             };
-            let saved = history.is_some_and(|h| h.finish(status));
+            // Flush audio and journal data while the destination accepts the text.
+            let saving = history.map(|h| h.finish(status));
             let observer_cancel = cancel.clone();
             let cancelled = move || cancel.load(std::sync::atomic::Ordering::Acquire);
             if let Ok(text) = &result
@@ -512,10 +531,6 @@ impl State {
                 handle.update(move |s, _| s.final_words(final_text));
             }
             let copied = deliver_copy(&result, &cancelled, copy_transcript);
-            // Match Handy's pre-paste delay. Keep the transcript on the clipboard.
-            if external && copied {
-                thread::sleep(Duration::from_millis(60));
-            }
             // Insert at the cursor in use now, not where the recording started.
             #[cfg(target_os = "linux")]
             let target = external.then(linux::target).flatten();
@@ -594,6 +609,8 @@ impl State {
                     }
                 });
             }
+            drop(media);
+            let saved = saving.is_some_and(|worker| matches!(worker.join(), Ok(Ok(()))));
             handle.update(move |s, _| {
                 if cancelled() || (composing && result.is_ok()) {
                     s.listening("");
@@ -646,6 +663,7 @@ impl State {
                 }
             });
         }));
+        self.set_escape(true);
     }
 }
 
@@ -748,19 +766,41 @@ mod tests {
         }
         let samples = audio.finish();
         assert!(!samples.is_empty());
-        let mut session = super::load_session(&path).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        for chunk in samples.chunks(4000) {
-            tx.send(chunk.to_vec()).unwrap();
+        let decoder = super::Decoder::default();
+        for run in 0..4 {
+            let start = std::time::Instant::now();
+            let mut session = decoder.session(&path).unwrap();
+            let load = start.elapsed();
+            let (tx, rx) = std::sync::mpsc::channel();
+            for chunk in samples.chunks(4000) {
+                tx.send(chunk.to_vec()).unwrap();
+            }
+            drop(tx);
+            let mut partials = Vec::new();
+            let token = super::CancelToken::new();
+            session.set_cancel_token(&token);
+            super::preview(&mut session, rx, &token, |s| {
+                partials.push(s);
+                if run == 3 {
+                    token.cancel();
+                }
+            })
+            .unwrap();
+            session.clear_cancel_token();
+            if run == 3 {
+                assert_eq!(partials.len(), 1);
+            }
+            println!("Live: {partials:?}");
+            assert!(!partials.is_empty());
+            let stop = std::time::Instant::now();
+            let text = super::transcribe(&mut session, &samples).unwrap();
+            let cleaned = super::cleanup::clean(&text, &[], true).unwrap();
+            println!(
+                "Run {run}: session {load:?}, final pass + cleanup {:?}",
+                stop.elapsed()
+            );
+            println!("Parakeet: {text}\nCleaned: {cleaned}");
+            assert!(cleaned.to_lowercase().contains("quick brown fox"));
         }
-        drop(tx);
-        let mut partials = Vec::new();
-        super::preview(&mut session, rx, |s| partials.push(s)).unwrap();
-        println!("Live: {partials:?}");
-        assert!(!partials.is_empty());
-        let text = super::transcribe(&mut session, &samples).unwrap();
-        let cleaned = super::cleanup::clean(&text, &[], true).unwrap();
-        println!("Parakeet: {text}\nCleaned: {cleaned}");
-        assert!(cleaned.to_lowercase().contains("quick brown fox"));
     }
 }

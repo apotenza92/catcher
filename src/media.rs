@@ -51,12 +51,15 @@ impl Playback {
             worker,
         }
     }
-}
-impl Drop for Playback {
-    fn drop(&mut self) {
+    pub fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+    }
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

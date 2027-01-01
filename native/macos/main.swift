@@ -8,8 +8,6 @@ func reply(_ message: String) {
 }
 
 let args = Set(CommandLine.arguments.dropFirst())
-if args.contains("--grammar-available") { exit(grammarAvailable() ? 0 : 1) }
-if args.contains("--grammar") { correctGrammar() }
 if args.contains("--insert") { exit(insertDictation()) }
 if args.contains("--destinations") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(installedDestinations()))

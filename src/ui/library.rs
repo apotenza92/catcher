@@ -432,7 +432,7 @@ mod tests {
         }
         session.log.text("Raw", "um, test words");
         session.log.text("Final", "Test words.");
-        assert!(session.finish("Complete"));
+        session.finish("Complete").join().unwrap().unwrap();
         let wav = history::audio_path(id).unwrap();
         let mut rt = Runtime::new(
             State::default(),
