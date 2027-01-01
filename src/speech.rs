@@ -104,14 +104,25 @@ impl Decoder {
         Ok(model)
     }
     fn session(&self, path: &Path) -> Result<transcribe_cpp::Session, String> {
-        self.model(path)?.session().map_err(|e| e.to_string())
+        new_session(&self.model(path)?)
     }
 }
 
+fn new_session(model: &Model) -> Result<transcribe_cpp::Session, String> {
+    // Metal runs the encoder. A smaller CPU pool avoids synchronization stalls
+    // between the many short prediction steps on a busy Apple silicon Mac.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let session = model.session_with(&transcribe_cpp::SessionOptions {
+        n_threads: 3,
+        ..Default::default()
+    });
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let session = model.session();
+    session.map_err(|e| e.to_string())
+}
+
 fn load_session(path: &Path) -> Result<transcribe_cpp::Session, String> {
-    Model::load(path)
-        .and_then(|model| model.session())
-        .map_err(|e| e.to_string())
+    new_session(&Model::load(path).map_err(|e| e.to_string())?)
 }
 
 fn preview(
