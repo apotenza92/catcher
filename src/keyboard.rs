@@ -14,6 +14,8 @@ pub struct Keyboard {
     pub hovered: Option<&'static str>,
     worker: Option<Child>,
     #[cfg(windows)]
+    pub hyper: bool,
+    #[cfg(windows)]
     pub quick: bool,
     #[cfg(windows)]
     pub voice: bool,
@@ -49,6 +51,9 @@ impl Keyboard {
             .stdout(Stdio::piped());
         #[cfg(windows)]
         {
+            if self.hyper {
+                cmd.arg("--hyper");
+            }
             if self.quick {
                 cmd.arg("--quick");
             }
@@ -102,6 +107,12 @@ impl Keyboard {
             .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))))
         {
             self.worker = None;
+            #[cfg(windows)]
+            {
+                self.quick = false;
+                self.voice = false;
+                self.hyper = false;
+            }
             self.notice = "Keyboard stopped. Check for another remapper before restarting.".into();
         }
     }
@@ -112,9 +123,67 @@ impl Drop for Keyboard {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn preference(capture: bool) -> std::io::Result<std::path::PathBuf> {
+    Ok(crate::appearance::path()?.with_file_name(if capture {
+        "quick-disabled"
+    } else {
+        "voice-disabled"
+    }))
+}
+
+#[cfg(windows)]
+pub fn hyper_preference() -> std::io::Result<std::path::PathBuf> {
+    Ok(crate::appearance::path()?.with_file_name("hyper-disabled"))
+}
+
+pub fn wanted(capture: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::startup::*;
+        wanted(if capture { QUICK } else { VOICE })
+    }
+    #[cfg(not(target_os = "macos"))]
+    preference(capture)
+        .and_then(|p| p.try_exists())
+        .is_ok_and(|disabled| !disabled)
+}
+
 impl State {
+    pub fn save_space(&mut self, capture: bool, enabled: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            use crate::startup::*;
+            remember(if capture { QUICK } else { VOICE }, enabled);
+        }
+        #[cfg(not(target_os = "macos"))]
+        if preference(capture)
+            .and_then(|path| save_choice(&path, enabled))
+            .is_err()
+        {
+            self.keys.notice = "Could not save shortcut preference.".into();
+        }
+    }
+    #[cfg(windows)]
+    pub fn apply_shortcuts(&mut self) -> Result<(), String> {
+        if self.keys.quick || self.keys.voice || self.keys.hyper {
+            self.keys.start(self.handle.clone())?;
+            #[cfg(feature = "speech")]
+            self.keys.cancel_on_escape(self.speech.stop.is_some());
+        } else {
+            self.keys.stop();
+        }
+        Ok(())
+    }
+
     pub fn pause(&mut self) {
         self.keys.stop();
+        #[cfg(windows)]
+        {
+            self.keys.hyper = false;
+            self.keys.quick = false;
+            self.keys.voice = false;
+        }
         if let Some(handle) = &self.handle {
             for id in [&mut self.keys.capture, &mut self.keys.dictation] {
                 if let Some(key) = *id
@@ -190,4 +259,31 @@ pub fn executable() -> Result<std::path::PathBuf, String> {
         }
     };
     Ok(exe)
+}
+
+#[cfg(any(test, not(target_os = "macos")))]
+pub fn save_choice(path: &std::path::Path, enabled: bool) -> std::io::Result<()> {
+    use std::fs;
+    if enabled {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    } else {
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, b"disabled")
+    }
+}
+
+#[test]
+fn disabling_one_shortcut_leaves_the_other_enabled() {
+    let base = std::env::temp_dir().join(format!("catcher-keys-{}", std::process::id()));
+    let quick = base.join("quick-disabled");
+    let voice = base.join("voice-disabled");
+    assert!(!quick.exists() && !voice.exists());
+    save_choice(&quick, false).unwrap();
+    assert!(quick.exists() && !voice.exists());
+    save_choice(&quick, true).unwrap();
+    assert!(!quick.exists());
+    std::fs::remove_dir(base).unwrap();
 }

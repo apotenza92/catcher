@@ -346,8 +346,7 @@ fn general(p: Paint, s: &State) -> El {
             s.keys.capture.is_some(),
             |s, _| {
                 s.toggle_space(true);
-                #[cfg(target_os = "macos")]
-                startup::remember(startup::QUICK, s.keys.capture.is_some());
+                s.save_space(true, s.keys.capture.is_some());
             },
         ),
         p.toggle(
@@ -357,8 +356,7 @@ fn general(p: Paint, s: &State) -> El {
             s.keys.dictation.is_some(),
             |s, _| {
                 s.toggle_space(false);
-                #[cfg(target_os = "macos")]
-                startup::remember(startup::VOICE, s.keys.dictation.is_some());
+                s.save_space(false, s.keys.dictation.is_some());
             },
         ),
     ];
@@ -369,14 +367,22 @@ fn general(p: Paint, s: &State) -> El {
             "Quick Capture",
             "Win + Space",
             s.keys.quick,
-            |s, _| change(s, |k| k.quick = !k.quick),
+            |s, _| {
+                if change(s, |k| k.quick = !k.quick) {
+                    s.save_space(true, s.keys.quick);
+                }
+            },
         ),
         p.toggle(
             "voice",
             "Dictation",
             "Ctrl + Space",
             s.keys.voice,
-            |s, _| change(s, |k| k.voice = !k.voice),
+            |s, _| {
+                if change(s, |k| k.voice = !k.voice) {
+                    s.save_space(false, s.keys.voice);
+                }
+            },
         ),
     ];
     let mut page = p
@@ -407,16 +413,12 @@ fn general(p: Paint, s: &State) -> El {
         .child(p.section("Global shortcuts", shortcuts))
         .child(p.group(vec![p.setting(
             "Current session",
-            if cfg!(target_os = "macos") {
-                "Saved shortcuts resume on next launch."
-            } else {
-                "Shortcuts reset when you quit."
-            },
+            "Saved shortcuts resume on next launch.",
             p.action("pause", "Stop all shortcuts", false, |s, _| s.shutdown()),
         )]));
     if cfg!(windows) {
         page = page.child(p.note(
-            "Start Hyper to use shortcuts in supported apps. Routing pauses for recognised games.",
+            "Quick Capture takes priority over Windows language switching. Shortcuts pause for recognised games.",
         ));
     }
     if s.keys.notice != "Enabled for this session." {
@@ -425,25 +427,30 @@ fn general(p: Paint, s: &State) -> El {
     page
 }
 #[cfg(windows)]
-fn change(s: &mut State, f: fn(&mut keyboard::Keyboard)) {
+fn change(s: &mut State, f: fn(&mut keyboard::Keyboard)) -> bool {
     s.keys.refresh();
-    let restart = s.keys.active();
+
     f(&mut s.keys);
     s.keys.notice.clear();
-    if restart && let Err(reason) = s.keys.start(s.handle.clone()) {
+    if let Err(reason) = s.apply_shortcuts() {
         // These handlers toggle one flag, so toggling again restores the previous setup.
         f(&mut s.keys);
-        s.keys.notice = match s.keys.start(s.handle.clone()) {
+        s.keys.notice = match s.apply_shortcuts() {
             Ok(()) => format!("Kept previous settings. {reason}"),
-            Err(e) => e,
+            Err(e) => {
+                s.pause();
+                e
+            }
         };
+        return false;
     }
+    true
 }
 fn keyboard_page(p: Paint, s: &State) -> El {
     #[cfg(target_os = "linux")]
     let rows = vec![p.setting(
         "Caps Lock as Hyper",
-        "With keyd, hold for editing shortcuts. Tap for Escape.",
+        "Managed by system-wide keyd. Hold for editing shortcuts. Tap for Escape.",
         el(),
     )];
     #[cfg(not(target_os = "linux"))]
@@ -455,7 +462,21 @@ fn keyboard_page(p: Paint, s: &State) -> El {
         } else {
             "Hold for editing shortcuts in supported apps. Tap for Escape."
         },
+        #[cfg(windows)]
+        s.keys.hyper,
+        #[cfg(target_os = "macos")]
         s.keys.active(),
+        #[cfg(windows)]
+        |s, _| {
+            if change(s, |k| k.hyper = !k.hyper)
+                && keyboard::hyper_preference()
+                    .and_then(|path| keyboard::save_choice(&path, s.keys.hyper))
+                    .is_err()
+            {
+                s.keys.notice = "Could not save Hyper preference.".into();
+            }
+        },
+        #[cfg(target_os = "macos")]
         |s, _| {
             s.keys.refresh();
             s.keys.notice.clear();

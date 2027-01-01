@@ -1,4 +1,4 @@
-//! Windows shortcut worker. Install a hook only for known desktop apps.
+//! Global Space shortcuts and app-specific Hyper editing. Games suspend both.
 // Check the foreground HWND again on every event, including during Alt-Tab.
 use catcher::{Action, Event, KeyCode, Modifier, Output, Router};
 use std::{
@@ -68,7 +68,7 @@ fn games() -> HashSet<String> {
     names
 }
 
-fn allowed(games: &HashSet<String>) -> isize {
+fn allowed(games: &HashSet<String>) -> Option<isize> {
     let hwnd = unsafe { GetForegroundWindow() };
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
@@ -77,7 +77,7 @@ fn allowed(games: &HashSet<String>) -> isize {
         work |= id == pid && WORK.contains(&name);
         !games.contains(name)
     });
-    if safe && work { hwnd as isize } else { 0 }
+    safe.then_some(if work { hwnd as isize } else { 0 })
 }
 
 #[cfg(any(feature = "speech", test))]
@@ -233,11 +233,24 @@ fn position(scan: u32) -> Option<char> {
         _ => None,
     }
 }
+fn space_enabled(quick: bool, voice: bool, win: bool, ctrl: bool) -> bool {
+    (quick && win && !ctrl) || (voice && ctrl && !win)
+}
+
+#[test]
+fn reserve_only_enabled_space_chords() {
+    for quick in [true, false] {
+        for voice in [true, false] {
+            assert_eq!(space_enabled(quick, voice, true, false), quick);
+            assert_eq!(space_enabled(quick, voice, false, true), voice);
+            assert!(!space_enabled(quick, voice, true, true));
+            assert!(!space_enabled(quick, voice, false, false));
+        }
+    }
+}
+
 impl Hook {
     fn event(&mut self, e: &KBDLLHOOKSTRUCT) -> bool {
-        if self.hwnd != unsafe { GetForegroundWindow() } as isize {
-            return false;
-        }
         let up = e.flags & LLKHF_UP != 0;
         let vk = e.vkCode as u16;
         if vk == VK_ESCAPE {
@@ -266,7 +279,7 @@ impl Hook {
             && !up
             && !held(VK_SHIFT)
             && !held(VK_MENU)
-            && ((self.quick && win && !ctrl) || (self.voice && ctrl && !win))
+            && space_enabled(self.quick, self.voice, win, ctrl)
         {
             self.space_held = true;
             if win {
@@ -275,6 +288,11 @@ impl Hook {
             }
             println!("{}", if win { "capture" } else { "voice" });
             return true;
+        }
+        // Keep the Space up and repeat events paired with the original down
+        // even when opening Quick Capture changes the foreground window.
+        if self.hwnd == 0 || self.hwnd != unsafe { GetForegroundWindow() } as isize {
+            return false;
         }
         let ev = if vk == VK_CAPITAL {
             if up { Event::HyperUp } else { Event::HyperDown }
@@ -330,35 +348,41 @@ pub fn run() {
     });
     let args = std::env::args().collect::<HashSet<_>>();
     let games = games();
-    let mut current = 0;
+    let global = args.contains("--quick") || args.contains("--voice");
+    let hyper = args.contains("--hyper");
+    let mut renewed = Instant::now();
     let mut hook: HHOOK = null_mut();
     let mut last = None;
     println!("ready");
     while !STOP.load(Ordering::Acquire) {
         if last.is_none_or(|t: Instant| t.elapsed() > Duration::from_millis(200)) {
             last = Some(Instant::now());
-            let hwnd = allowed(&games);
-            if current != hwnd {
-                if !hook.is_null() {
-                    unsafe { UnhookWindowsHookEx(hook) };
-                    hook = null_mut();
-                }
-                current = hwnd;
-                HOOK.with(|h| *h.borrow_mut() = None);
-                if hwnd != 0 {
-                    HOOK.with(|h| {
-                        *h.borrow_mut() = Some(Hook {
-                            hwnd,
-                            router: Router::default(),
-                            down: HashSet::new(),
-                            clock: Instant::now(),
-                            quick: args.contains("--quick"),
-                            voice: args.contains("--voice"),
-                            space_held: false,
-                            escape_held: false,
-                        })
+            let target = allowed(&games)
+                .map(|hwnd| if hyper { hwnd } else { 0 })
+                .filter(|hwnd| global || *hwnd != 0);
+            if let Some(hwnd) = target {
+                HOOK.with(|h| {
+                    let mut state = h.borrow_mut();
+                    let h = state.get_or_insert_with(|| Hook {
+                        hwnd,
+                        router: Router::default(),
+                        down: HashSet::new(),
+                        clock: Instant::now(),
+                        quick: args.contains("--quick"),
+                        voice: args.contains("--voice"),
+                        space_held: false,
+                        escape_held: false,
                     });
-                    hook = unsafe {
+                    if h.hwnd != hwnd {
+                        h.hwnd = hwnd;
+                        h.router = Router::default();
+                        h.down.clear();
+                    }
+                });
+                // Windows can silently discard a timed-out low-level hook.
+                // Install its successor before retiring it, preserving held keys.
+                if hook.is_null() || renewed.elapsed() >= Duration::from_secs(10) {
+                    let next = unsafe {
                         SetWindowsHookExW(
                             WH_KEYBOARD_LL,
                             Some(callback),
@@ -366,10 +390,18 @@ pub fn run() {
                             0,
                         )
                     };
-                    if hook.is_null() {
-                        break;
+                    if !next.is_null() {
+                        if !hook.is_null() {
+                            unsafe { UnhookWindowsHookEx(hook) };
+                        }
+                        hook = next;
+                        renewed = Instant::now();
                     }
                 }
+            } else if !hook.is_null() {
+                unsafe { UnhookWindowsHookEx(hook) };
+                hook = null_mut();
+                HOOK.with(|h| *h.borrow_mut() = None);
             }
         }
         let mut msg = MSG::default();

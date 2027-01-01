@@ -32,3 +32,31 @@ Terminal=false
 Categories=Utility;Accessibility;
 DESKTOP
 echo "Installed $bin"
+
+# keyd is system-wide. Never replace another keyboard configuration.
+setup_hyper() {
+    [ "${CATCHER_HYPER:-1}" != 0 ] || return 0
+    if ! command -v keyd >/dev/null || ! command -v systemctl >/dev/null; then
+        echo 'Hyper needs keyd and systemd. Install keyd and rerun this installer.' >&2
+        return 0
+    fi
+    for profile in /etc/keyd/*.conf; do
+        if [ -e "$profile" ] || [ -L "$profile" ]; then
+            echo "Keeping existing keyd configuration at $profile."
+            return 0
+        fi
+    done
+    if [ -t 0 ]; then
+        printf 'Enable Caps Lock as Hyper system-wide, even after quitting Catcher? [Y/n] '
+        read -r answer || return 0
+        case "$answer" in n|N|no|No|NO) return 0 ;; esac
+    elif [ "${CATCHER_HYPER:-}" != 1 ]; then
+        echo 'For unattended system-wide Hyper setup set CATCHER_HYPER=1.' >&2
+        return 0
+    fi
+    sudo install -d /etc/keyd &&
+        sudo cp -n native/linux/catcher.conf /etc/keyd/catcher.conf &&
+        sudo systemctl enable --now keyd &&
+        sudo keyd reload
+}
+setup_hyper || echo 'Hyper setup failed. Check keyd and /etc/keyd/catcher.conf.' >&2

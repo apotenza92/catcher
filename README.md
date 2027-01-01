@@ -11,7 +11,7 @@ Catcher is a menu bar and tray app for macOS, Windows and Linux. Dictate into th
 | Hold Caps Lock | Use the [editing shortcuts](#keyboard) |
 | Tap Caps Lock | Escape |
 
-Shortcuts start **off**. Enable them in Settings. The Mac app remembers your choices across launches. Windows and Linux shortcuts are session-only. Linux uses an optional system-wide keyd configuration for Caps Lock.
+Quick Capture, Dictation and Caps Lock as Hyper default to **on**. Catcher remembers individual switches across launches. Linux uses the system-wide keyd service for Hyper, which requires administrator access during installation.
 
 [**0.0.5**](https://github.com/apotenza92/catcher/releases/tag/v0.0.5) inserts dictation at the current cursor in more apps and makes Quick Capture faster and more reliable, including when the AI app is closed.
 
@@ -23,7 +23,7 @@ Download a [release](https://github.com/apotenza92/catcher/releases/latest) for 
 - **Windows 11 x64** — extract the zip and run `catcher.exe`. Dictation needs a processor with AVX2. The Windows package is unsigned.
 - **Linux x64** — extract the archive built on Ubuntu 24.04, then run `./install.sh` from the extracted Catcher folder. See the Linux section for desktop dependencies.
 
-Open Settings from the net icon and enable the shortcuts you want. Catcher downloads a dictation model on first launch if needed. Audio and text history stay on disk until you delete them.
+Open Settings from the net icon and turn off any shortcuts you don’t want. Catcher downloads a dictation model on first launch if needed. Audio and text history stay on disk until you delete them.
 
 ### Homebrew on macOS
 
@@ -120,12 +120,12 @@ On Ubuntu, install Rust with rustup and the development and desktop dependencies
 ```sh
 sudo apt install build-essential pkg-config cmake clang libasound2-dev libpulse-dev curl libglib2.0-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-4.0 xdotool wtype wl-clipboard xdg-utils libgtk-3-bin
 scripts/install-linux.sh
-~/.local/bin/catcher --quick --voice
+~/.local/bin/catcher
 ```
 
-The app starts with Settings visible so desktops without a tray can still reach it. The launch flags register Super + Space and Ctrl + Space for this session. Release conflicting input source shortcuts first. X11 uses xdotool for paste. Wayland requires compositor support for global shortcuts and wtype. Where AT-SPI cannot confirm the same editable field or synthetic input is unavailable, paste manually from the clipboard. ChatGPT and Claude fall back to the browser if their desktop entries are unavailable. Automatic submission needs the browser to expose the destination URL and composer through accessibility.
+The app starts with Settings visible so desktops without a tray can still reach it. Super + Space and Ctrl + Space start enabled. Release conflicting input source shortcuts first. X11 uses xdotool for paste. Wayland requires compositor support for global shortcuts and wtype. Where AT-SPI cannot confirm the same editable field or synthetic input is unavailable, paste manually from the clipboard. ChatGPT and Claude fall back to the browser if their desktop entries are unavailable. Automatic submission needs the browser to expose the destination URL and composer through accessibility.
 
-For Caps Lock movement, review `native/linux/catcher.conf` and install it separately with keyd if desired. This system-wide profile stays active independently of the app, including in games. The installer leaves keyboard configuration untouched.
+The installer offers to enable Caps Lock as Hyper by default using keyd and systemd. Install keyd first. Existing keyd profiles are left alone. Review `native/linux/catcher.conf` before merging it into an existing configuration. Set `CATCHER_HYPER=0` to skip setup. This system-wide mapping stays active after Catcher exits, including in games. To remove the Catcher profile, delete `/etc/keyd/catcher.conf` and run `sudo keyd reload`.
 
 ## Keyboard
 
@@ -146,7 +146,7 @@ On macOS, Hyper combines Control, Option and Command. On Windows and Linux, hold
 
 Simple Mac Fixes can still handle window arrangement and remove the slide from the system’s existing Space shortcuts. Catcher handles Hyper, text editing, dictation and Quick Capture.
 
-Windows hooks are limited to the work applications listed in `src/windows_keys.rs`. Unknown foreground apps pass through. The worker removes the hook while a process listed in the Windows GameConfigStore is running. Detection is best effort. Quit before playing games that require all hooks to be absent. Other apps' shortcuts remain independent.
+On Windows, Quick Capture takes priority over the Win + Space language switcher. Turn Quick Capture off to restore language switching. Both Space shortcuts work independently of Hyper. Only Hyper editing is limited to the work applications listed in `src/windows_keys.rs`. The worker removes the hook while a process listed in the Windows GameConfigStore is running. Detection is best effort. Quit before playing games that require all hooks to be absent. Other apps' shortcuts remain independent.
 
 ## Development
 

@@ -88,18 +88,26 @@ pub fn run(spec: AppSpec<super::State>) {
             }
         });
     super::hud::install(&mut app, mode);
-    #[cfg(not(windows))]
     app.handle().update(|s, _| {
+        let requested = |flag: &str, capture| {
+            std::env::args_os().any(|arg| arg == flag) || crate::keyboard::wanted(capture)
+        };
+        #[cfg(windows)]
+        {
+            s.keys.quick = requested("--quick", true);
+            s.keys.voice = requested("--voice", false);
+            s.keys.hyper = std::env::args_os().any(|arg| arg == "--start-hyper")
+                || crate::keyboard::hyper_preference()
+                    .and_then(|p| p.try_exists())
+                    .is_ok_and(|disabled| !disabled);
+            if let Err(e) = s.apply_shortcuts() {
+                s.pause();
+                s.keys.notice = e;
+            }
+        }
+        #[cfg(not(windows))]
         for (flag, capture) in [("--quick", true), ("--voice", false)] {
-            let requested = std::env::args_os().any(|arg| arg == flag);
-            #[cfg(target_os = "macos")]
-            let requested = requested
-                || crate::startup::wanted(if capture {
-                    crate::startup::QUICK
-                } else {
-                    crate::startup::VOICE
-                });
-            if requested {
+            if requested(flag, capture) {
                 s.toggle_space(capture);
             }
         }

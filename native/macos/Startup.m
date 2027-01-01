@@ -16,7 +16,12 @@ bool catcher_login_set(bool enabled) {
 }
 
 bool catcher_shortcut(const char *key) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:@(key)];
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    if ([prefs objectForKey:@(key)] == nil)
+        return [@(key) isEqualToString:@"HyperEnabled"] ||
+               [@(key) isEqualToString:@"QuickCaptureEnabled"] ||
+               [@(key) isEqualToString:@"DictationEnabled"];
+    return [prefs boolForKey:@(key)];
 }
 
 void catcher_remember(const char *key, bool enabled) {
