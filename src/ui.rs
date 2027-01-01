@@ -417,9 +417,10 @@ fn general(p: Paint, s: &State) -> El {
             p.action("pause", "Stop all shortcuts", false, |s, _| s.shutdown()),
         )]));
     if cfg!(windows) {
-        page = page.child(p.note(
-            "Quick Capture takes priority over Windows language switching. Shortcuts pause for recognised games.",
-        ));
+        page = page.child(
+            p.note("Win + Space replaces language switching. Shortcuts pause in games.")
+                .wrap(),
+        );
     }
     if s.keys.notice != "Enabled for this session." {
         page = page.child(p.note(&s.keys.notice));
