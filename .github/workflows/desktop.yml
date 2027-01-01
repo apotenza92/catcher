@@ -41,7 +41,7 @@ jobs:
             target/debug/build
             target/debug/deps
           key: desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'build.rs') }}
-      - run: cargo test --locked
+      - run: cargo test --locked --features self-update
       - if: runner.os == 'macOS'
         run: |
           scripts/build-macos.sh
@@ -50,7 +50,7 @@ jobs:
           swiftc native/macos/Hermes.swift tests/HermesTests.swift -o "$RUNNER_TEMP/hermes-tests"
           "$RUNNER_TEMP/hermes-tests"
       - if: runner.os != 'macOS'
-        run: cargo build --locked
+        run: cargo build --locked --features self-update
 
       # Save only successful main builds. Drop project artifacts, including the native helper.
       - name: Remove Catcher outputs from the dependency cache

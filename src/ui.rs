@@ -401,11 +401,14 @@ fn general(p: Paint, s: &State) -> El {
                 s.login == 1,
                 |s, _| s.toggle_login(),
             ),
-            #[cfg(sparkle)]
+            #[cfg(any(sparkle, portable_updates))]
             p.toggle(
                 "updates",
                 "Automatically install updates",
+                #[cfg(sparkle)]
                 "",
+                #[cfg(portable_updates)]
+                s.update_status,
                 s.updates,
                 |s, _| s.toggle_updates(),
             ),
@@ -581,7 +584,7 @@ mod tests {
                         "Dark",
                         #[cfg(target_os = "macos")]
                         "login",
-                        #[cfg(sparkle)]
+                        #[cfg(any(sparkle, portable_updates))]
                         "updates",
                         "quick",
                         "voice",

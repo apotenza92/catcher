@@ -2,6 +2,16 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(catcher_dev)");
     println!("cargo:rustc-check-cfg=cfg(sparkle)");
+    println!("cargo:rustc-check-cfg=cfg(portable_updates)");
+    if env::var_os("CARGO_FEATURE_SELF_UPDATE").is_some()
+        && env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86_64"
+        && matches!(
+            env::var("CARGO_CFG_TARGET_OS").unwrap().as_str(),
+            "windows" | "linux"
+        )
+    {
+        println!("cargo:rustc-cfg=portable_updates");
+    }
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
         println!("cargo:rerun-if-changed=assets/net.ico");
         println!("cargo:rerun-if-changed=catcher.rc");

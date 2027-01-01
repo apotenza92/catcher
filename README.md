@@ -113,6 +113,14 @@ Existing installs keep their original `Input Router` data folders. New installs 
 
 To reset learned corrections, quit Catcher and remove `learned.json` from the app configuration folder (`~/Library/Application Support/Catcher` on Mac, `%APPDATA%\Catcher` on Windows or `$XDG_CONFIG_HOME/Catcher` on Linux, normally `~/.config/Catcher`). Manual vocabulary stays separate.
 
+## Automatic updates
+
+Stable builds check for updates automatically. Use **Settings → General** to turn automatic installation off or the tray menu to check manually. Catcher Dev and ordinary source builds stay local.
+
+Windows and Linux x64 packages check on launch and every six hours. Catcher verifies the signed release manifest, checks both the archive and executable, and starts the new executable in version-only mode before replacing the installed copy. Reopen Catcher to use the update. The previous binary stays alongside the new one with a `.previous-VERSION` suffix. For a manual rollback, quit Catcher and restore that file under the original executable name.
+
+Keep Catcher in a user-writable folder. Windows needs the built-in curl and tar utilities. Linux needs curl and tar. Existing Windows and Linux installations from before 0.0.5 require one manual upgrade. Updates replace the binary and leave system keyboard configuration alone.
+
 ## Linux
 
 On Ubuntu, install Rust with rustup and the development and desktop dependencies below. Run the installer as your desktop user.

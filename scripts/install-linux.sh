@@ -7,7 +7,7 @@ if [ -x ./catcher ]; then
 else
 cd ..
 case "${1:-release}" in
-    release) profile=release; cargo build --locked --release ;;
+    release) profile=release; cargo build --locked --release --features self-update ;;
     debug) profile=debug; cargo build --locked ;;
     *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
 esac

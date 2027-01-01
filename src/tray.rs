@@ -112,6 +112,16 @@ pub fn run(spec: AppSpec<super::State>) {
             }
         }
     });
+    #[cfg(portable_updates)]
+    {
+        let timer = app.handle();
+        std::thread::spawn(move || {
+            loop {
+                timer.update(|s, _| s.check_updates(false));
+                std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+            }
+        });
+    }
     let menu = TraySpec::new(ID, NAME, icon())
         .tooltip(NAME)
         .menu_on_primary_click(cfg!(target_os = "macos"))
@@ -119,7 +129,7 @@ pub fn run(spec: AppSpec<super::State>) {
             TrayItem::action("capture", "Quick Capture"),
             TrayItem::action("voice", "Toggle Dictation"),
             TrayItem::action("open", "Settings…"),
-            #[cfg(sparkle)]
+            #[cfg(any(sparkle, portable_updates))]
             TrayItem::action("updates", "Check for Updates…"),
             TrayItem::action("pause", "Stop All Shortcuts"),
             TrayItem::Separator,
@@ -144,6 +154,14 @@ pub fn run(spec: AppSpec<super::State>) {
         }
         #[cfg(sparkle)]
         TrayEvent::Menu(id) if id == "updates" => unsafe { catcher_update(true) },
+        #[cfg(portable_updates)]
+        TrayEvent::Menu(id) if id == "updates" => {
+            handle.update(|s, _| {
+                s.page = super::Page::General;
+                s.check_updates(true);
+            });
+            handle.open();
+        }
         TrayEvent::Menu(id) if id == "quit" => handle.quit(),
         _ => {}
     });

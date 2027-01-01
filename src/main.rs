@@ -29,6 +29,8 @@ mod speech;
 mod startup;
 mod tray;
 mod ui;
+#[cfg(any(portable_updates, test))]
+mod update;
 #[cfg(windows)]
 mod windows_keys;
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -45,8 +47,12 @@ enum Page {
 struct State {
     #[cfg(target_os = "macos")]
     login: i32,
-    #[cfg(sparkle)]
+    #[cfg(any(sparkle, portable_updates))]
     updates: bool,
+    #[cfg(portable_updates)]
+    checking: bool,
+    #[cfg(portable_updates)]
+    update_status: &'static str,
     appearance: rune::ColorScheme,
     panels: Option<hud::Panels>,
     page: Page,
@@ -66,6 +72,12 @@ impl Default for State {
             login: 0,
             #[cfg(sparkle)]
             updates: true,
+            #[cfg(portable_updates)]
+            updates: update::enabled(),
+            #[cfg(portable_updates)]
+            checking: false,
+            #[cfg(portable_updates)]
+            update_status: "",
             appearance: Default::default(),
             panels: None,
             page: Page::General,
@@ -81,6 +93,14 @@ impl Default for State {
 }
 
 fn main() {
+    #[cfg(portable_updates)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--update-version")
+    {
+        print!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     #[cfg(target_os = "linux")]
     if std::env::args().any(|s| s == "--keyboard") {
         return;
