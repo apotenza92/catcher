@@ -13,6 +13,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
@@ -22,6 +24,23 @@ jobs:
         run: ./tests/capture/windows.ps1
       - if: runner.os == 'Linux'
         run: bash tests/capture/linux.sh
+      - name: Identify the runner image
+        id: image
+        shell: bash
+        run: |
+          if [[ -n "$ImageOS" && -n "$ImageVersion" ]]; then
+            echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore compiled Cargo dependencies
+        id: deps
+        if: steps.image.outputs.version != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'build.rs') }}
       - run: cargo test --locked
       - if: runner.os == 'macOS'
         run: |
@@ -32,3 +51,20 @@ jobs:
           "$RUNNER_TEMP/hermes-tests"
       - if: runner.os != 'macOS'
         run: cargo build --locked
+
+      # Save only successful main builds. Drop project artifacts, including the native helper.
+      - name: Remove Catcher outputs from the dependency cache
+        id: prune
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.deps.outputs.cache-primary-key != '' && steps.deps.outputs.cache-hit != 'true'
+        run: cargo clean --locked -p catcher
+      - name: Save compiled Cargo dependencies
+        if: steps.prune.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
