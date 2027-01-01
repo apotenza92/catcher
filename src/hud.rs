@@ -67,7 +67,7 @@ pub fn install(app: &mut App<State>, mode: rune::ColorScheme) {
         .options(OverlayOptions {
             display: DisplayTarget::UnderPointer,
             placement: Some(position::BOTTOM),
-            prewarm: !voice,
+            prewarm: !voice || cfg!(windows),
             input: if cfg!(target_os = "macos") && !voice {
                 OverlayInput::Regions
             } else {
@@ -239,6 +239,7 @@ impl State {
                 }
                 p.recording = recording;
                 p.status = status;
+                tx.request_urgent_frame();
                 if p.status.is_empty() {
                     p.close()
                 } else if !p.visible {

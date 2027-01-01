@@ -5,7 +5,7 @@ mod grammar;
 pub(crate) mod learning;
 mod vad;
 use crate::{State, media::Playback, model};
-use handy_recorder::{AudioChunk, Recorder, RecorderConfig, Sink};
+use handy_recorder::{AudioChunk, ErrorKind, Recorder, RecorderConfig, Sink};
 use std::{
     path::{Path, PathBuf},
     sync::mpsc,
@@ -360,13 +360,17 @@ impl State {
                 })
                 .flatten();
             let mut live = None;
+            let mut mic_error = None;
             let result = (|| -> Result<String, String> {
                 let (fail, failed) = mpsc::channel();
                 let recorder =
                     Recorder::open_with_failure_handler(RecorderConfig::speech(), move |_| {
                         let _ = fail.send(());
                     })
-                    .map_err(|e| format!("Microphone unavailable: {e}"))?;
+                    .map_err(|e| {
+                        mic_error = Some(e.kind());
+                        format!("Microphone unavailable: {e}")
+                    })?;
                 let (ready, started) = mpsc::channel();
                 let mut media = None;
                 if recv.try_recv().is_ok() {
@@ -402,7 +406,10 @@ impl State {
                         ready: Some(ready),
                         preview: Some(audio),
                     })
-                    .map_err(|_| "Could not start microphone")?;
+                    .map_err(|e| {
+                        mic_error = Some(e.error.kind());
+                        format!("Could not start microphone: {}", e.error)
+                    })?;
                 let cue = cue::RecordingCue::start(&handle);
                 handle.update(move |s, _| {
                     if s.speech.stop.is_some() {
@@ -588,7 +595,7 @@ impl State {
                 });
             }
             handle.update(move |s, _| {
-                if cancelled() || result.is_err() || composing {
+                if cancelled() || (composing && result.is_ok()) {
                     s.listening("");
                 } else if let Some(notice) = inserted {
                     s.hud_notice(notice);
@@ -629,11 +636,7 @@ impl State {
                         }
                     }
                     Err(e) => {
-                        s.hud_notice(if e == "No speech detected." {
-                            "No speech detected"
-                        } else {
-                            "Dictation failed"
-                        });
+                        s.hud_notice(failure_notice(mic_error, &e));
                         s.speech.status = e;
                     }
                 }
@@ -646,8 +649,39 @@ impl State {
     }
 }
 
+fn failure_notice(mic: Option<ErrorKind>, message: &str) -> &'static str {
+    match mic {
+        Some(ErrorKind::DeviceUnavailable) => "No microphone found. Connect a microphone.",
+        Some(ErrorKind::PermissionDenied) => "Allow microphone access in system settings.",
+        Some(ErrorKind::DeviceBusy) => "Microphone in use by another app.",
+        Some(ErrorKind::OpenTimedOut) => "Microphone timed out. Try again.",
+        Some(_) => "Could not start microphone.",
+        None => match message {
+            "No speech detected." => "No speech detected",
+            "Recording too short." => "Recording too short",
+            "Microphone disconnected." => "Microphone disconnected",
+            "Microphone interrupted. Try again." => "Microphone interrupted. Try again.",
+            _ => "Dictation failed",
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explains_microphone_failure_without_exposing_driver_details() {
+        use super::{ErrorKind, failure_notice};
+        assert_eq!(
+            failure_notice(Some(ErrorKind::DeviceUnavailable), "driver"),
+            "No microphone found. Connect a microphone."
+        );
+        assert!(failure_notice(Some(ErrorKind::PermissionDenied), "driver").contains("access"));
+        assert_eq!(
+            failure_notice(None, "No speech detected."),
+            "No speech detected"
+        );
+    }
+
     #[test]
     fn meter_tracks_signal_energy() {
         assert_eq!(super::meter_level(super::rms(&[])), 0.);
